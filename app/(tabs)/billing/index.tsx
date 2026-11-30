@@ -12,8 +12,14 @@ const LINKS = [
   {
     href: '/billing/pre-cadastro' as const,
     title: 'Pré-cadastro ASAAS',
-    body: 'Pré-cadastra cliente, define plano/módulos/preço e gera o link do Confec para completar e pagar.',
+    body: 'Convite avulso (padrão) ou legado: define módulo/quantidades e gera o link do Confec para pagar.',
     icon: 'user-plus' as const,
+  },
+  {
+    href: '/billing/precos-avulso' as const,
+    title: 'Preços da cobrança avulsa',
+    body: 'Usuário, empresa, Confec+PDV, conciliação e integração (admin_billing_settings).',
+    icon: 'money' as const,
   },
   {
     href: '/billing/trial' as const,

@@ -15,7 +15,11 @@ create table if not exists public.admin_pre_cadastros (
       'expirado'
     )),
 
-  plano_id integer not null references public.planos_assinatura(id),
+  -- Avulso: plano_id pode ser null (Confec usa o plano interno Avulso).
+  plano_id integer null references public.planos_assinatura(id),
+  modelo_cobranca text null check (modelo_cobranca is null or modelo_cobranca in ('legado', 'avulso')),
+  modulo_cobranca text null check (modulo_cobranca is null or modulo_cobranca in ('confec', 'pdv', 'ambos')),
+  usuarios_contratados integer null check (usuarios_contratados is null or usuarios_contratados >= 0),
   usuarios_adicionais integer not null default 0 check (usuarios_adicionais >= 0),
   empresas_adicionais integer not null default 0 check (empresas_adicionais >= 0),
   pdv_assentos integer not null default 0 check (pdv_assentos >= 0),

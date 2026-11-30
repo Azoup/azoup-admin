@@ -109,8 +109,33 @@ export function listarModulosContratados(assinatura?: AssinaturaClienteRow | nul
   ];
 }
 
+export function isAssinaturaAvulso(assinatura?: AssinaturaClienteRow | null): boolean {
+  return `${assinatura?.modelo_cobranca ?? ''}`.trim().toLowerCase() === 'avulso';
+}
+
+export function rotuloModuloCobranca(modulo?: string | null): string {
+  const m = `${modulo ?? ''}`.trim().toLowerCase();
+  if (m === 'confec') return 'Confec';
+  if (m === 'pdv') return 'PDV';
+  if (m === 'ambos') return 'Confec + PDV';
+  return m || '—';
+}
+
 export function rotuloPacoteAssinatura(assinatura?: AssinaturaClienteRow | null): string {
   if (!assinatura) return '—';
+  if (isAssinaturaAvulso(assinatura)) {
+    const partes: string[] = [];
+    const users = Number(assinatura.usuarios_contratados) || 0;
+    const empresas = Number(assinatura.empresas_adicionais ?? assinatura.empresas_extras) || 0;
+    const bancos = Number(assinatura.conciliacao_contas_contratadas) || 0;
+    const lojas = Number(assinatura.ecommerce_lojas_contratadas) || 0;
+    partes.push(rotuloModuloCobranca(assinatura.modulo_cobranca));
+    if (users) partes.push(`${users} usuário(s)`);
+    if (empresas) partes.push(`+${empresas} empresa(s)`);
+    if (bancos) partes.push(`${bancos} banco(s)`);
+    if (lojas) partes.push(`${lojas} integração`);
+    return partes.join(' · ');
+  }
   const partes: string[] = [];
   for (const modulo of listarModulosContratados(assinatura)) {
     if (modulo.contratado) {

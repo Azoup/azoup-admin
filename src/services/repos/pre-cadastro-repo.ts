@@ -1,5 +1,11 @@
 import { supabase } from '@/src/lib/supabase';
-import type { AdminPreCadastroRow, InserirPreCadastroInput, PreCadastroStatus } from '@/src/types/azoup';
+import type {
+  AdminPreCadastroRow,
+  InserirPreCadastroInput,
+  ModuloCobrancaAvulso,
+  PreCadastroStatus,
+} from '@/src/types/azoup';
+import { isModeloAvulso, normalizeModuloAvulso } from '@/src/utils/pre-cadastro-quote';
 
 function textoOuNulo(value: string | null | undefined): string | null {
   const t = `${value ?? ''}`.trim();
@@ -25,23 +31,16 @@ function novoToken(): string {
   return `pc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-function montarLinha(input: InserirPreCadastroInput): Omit<AdminPreCadastroRow, 'id' | 'criado_em' | 'atualizado_em'> {
+function montarLinha(input: InserirPreCadastroInput): Record<string, unknown> {
   const email = `${input.email ?? ''}`.trim().toLowerCase();
   if (!email || !email.includes('@')) throw new Error('Informe um e-mail válido para o primeiro login.');
-  const planoId = Number(input.plano_id);
-  if (!Number.isFinite(planoId)) throw new Error('Selecione um plano Confec.');
 
+  const avulso = isModeloAvulso(input.modelo_cobranca ?? 'avulso') || input.modelo_cobranca == null;
   const status: PreCadastroStatus = input.status ?? 'link_gerado';
 
-  return {
+  const base = {
     token: novoToken(),
     status,
-    plano_id: planoId,
-    usuarios_adicionais: intNaoNegativo(input.usuarios_adicionais),
-    empresas_adicionais: intNaoNegativo(input.empresas_adicionais),
-    pdv_assentos: intNaoNegativo(input.pdv_assentos),
-    ecommerce_lojas: intNaoNegativo(input.ecommerce_lojas),
-    conciliacao_contas: intNaoNegativo(input.conciliacao_contas),
     valor_mensal_calculado: money(input.valor_mensal_calculado),
     valor_mensal_override: input.valor_mensal_override == null ? null : money(input.valor_mensal_override),
     valor_anual_calculado: money(input.valor_anual_calculado),
@@ -72,6 +71,55 @@ function montarLinha(input: InserirPreCadastroInput): Omit<AdminPreCadastroRow, 
     apuracao_pis_cofins: textoOuNulo(input.apuracao_pis_cofins),
     criado_por_admin: textoOuNulo(input.criado_por_admin),
   };
+
+  if (avulso && `${input.modelo_cobranca ?? 'avulso'}`.toLowerCase() !== 'legado') {
+    const modulo = normalizeModuloAvulso(input.modulo_cobranca) as ModuloCobrancaAvulso | null;
+    if (!modulo) throw new Error('Selecione o módulo (Confec, PDV ou ambos).');
+    const usuarios = intNaoNegativo(input.usuarios_contratados, 0);
+    if (usuarios < 1) throw new Error('Informe ao menos 1 usuário contratado.');
+
+    return {
+      ...base,
+      modelo_cobranca: 'avulso',
+      modulo_cobranca: modulo,
+      usuarios_contratados: usuarios,
+      plano_id: input.plano_id == null || !Number.isFinite(Number(input.plano_id)) ? null : Number(input.plano_id),
+      usuarios_adicionais: 0,
+      empresas_adicionais: intNaoNegativo(input.empresas_adicionais),
+      pdv_assentos: 0,
+      ecommerce_lojas: intNaoNegativo(input.ecommerce_lojas),
+      conciliacao_contas: intNaoNegativo(input.conciliacao_contas),
+    };
+  }
+
+  const planoId = Number(input.plano_id);
+  if (!Number.isFinite(planoId)) throw new Error('Selecione um plano Confec.');
+
+  return {
+    ...base,
+    modelo_cobranca: 'legado',
+    modulo_cobranca: null,
+    usuarios_contratados: null,
+    plano_id: planoId,
+    usuarios_adicionais: intNaoNegativo(input.usuarios_adicionais),
+    empresas_adicionais: intNaoNegativo(input.empresas_adicionais),
+    pdv_assentos: intNaoNegativo(input.pdv_assentos),
+    ecommerce_lojas: intNaoNegativo(input.ecommerce_lojas),
+    conciliacao_contas: intNaoNegativo(input.conciliacao_contas),
+  };
+}
+
+async function resolverPlanoAvulsoId(): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('planos_assinatura')
+    .select('id')
+    .eq('nome', 'Avulso')
+    .eq('exibir_para_clientes', false)
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const id = Number((data as { id?: number }).id);
+  return Number.isFinite(id) ? id : null;
 }
 
 export async function listarPreCadastros(limit = 50): Promise<AdminPreCadastroRow[]> {
@@ -92,8 +140,34 @@ export async function obterPreCadastroPorId(id: string): Promise<AdminPreCadastr
 
 export async function inserirPreCadastro(input: InserirPreCadastroInput): Promise<AdminPreCadastroRow> {
   const row = montarLinha(input);
-  const { data, error } = await supabase.from('admin_pre_cadastros').insert(row as never).select('*').single();
-  if (error) throw new Error(error.message);
+  let { data, error } = await supabase.from('admin_pre_cadastros').insert(row as never).select('*').single();
+
+  // Schema antigo ainda exige plano_id: aponta para o plano interno Avulso.
+  if (
+    error &&
+    row.modelo_cobranca === 'avulso' &&
+    (row.plano_id == null || row.plano_id === undefined) &&
+    /plano_id|null value|not-null|23502/i.test(error.message)
+  ) {
+    const planoAvulso = await resolverPlanoAvulsoId();
+    if (!planoAvulso) {
+      throw new Error(
+        'Coluna plano_id ainda é obrigatória. Rode supabase/sql/migration_asaas_cobranca_avulsa.sql no Supabase (ou cadastre o plano interno Avulso).',
+      );
+    }
+    ({ data, error } = await supabase
+      .from('admin_pre_cadastros')
+      .insert({ ...row, plano_id: planoAvulso } as never)
+      .select('*')
+      .single());
+  }
+
+  if (error) {
+    if (/modelo_cobranca|modulo_cobranca|usuarios_contratados/i.test(error.message)) {
+      throw new Error('Rode supabase/sql/migration_asaas_cobranca_avulsa.sql no Supabase antes de gerar convite avulso.');
+    }
+    throw new Error(error.message);
+  }
   return data as AdminPreCadastroRow;
 }
 

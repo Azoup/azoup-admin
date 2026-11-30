@@ -584,26 +584,29 @@ export function resolverLimitesEfetivos(view: ClienteAzoupAdminView): LimitesEff
   const planoRec = (plano ?? null) as unknown as Record<string, unknown> | null;
   const assinRec = (a ?? null) as unknown as Record<string, unknown> | null;
   const clienteRec = view as unknown as Record<string, unknown>;
+  const modeloAvulso = `${a?.modelo_cobranca ?? ''}`.trim().toLowerCase() === 'avulso';
 
   const usuariosAdicionais =
     coerceNum(a?.usuarios_adicionais) ?? coerceNum(a?.usuarios_extras) ?? 0;
   const empresasAdicionais =
     coerceNum(a?.empresas_adicionais) ?? coerceNum(a?.empresas_extras) ?? 0;
+  const usuariosContratados = coerceNum(a?.usuarios_contratados) ?? 0;
 
   const overrideUsuarios =
     coerceNum(ov?.limite_usuarios) ?? firstNumericFromKeys(ovRec, USERS_COLUMN_CANDIDATES);
   const overrideEmpresas =
     coerceNum(ov?.limite_empresas) ?? firstNumericFromKeys(ovRec, EMPRESAS_COLUMN_CANDIDATES);
 
-  const planoUsuarios =
-    firstNumericFromKeys(planoRec, USERS_COLUMN_CANDIDATES) ??
-    coerceNum(view.qtde_user) ??
-    coerceNum(view.usuarios_extra) ??
-    coerceNum(clienteRec.qtde_user) ??
-    coerceNum(clienteRec.usuarios_extra);
+  const planoUsuarios = modeloAvulso
+    ? usuariosContratados
+    : firstNumericFromKeys(planoRec, USERS_COLUMN_CANDIDATES) ??
+      coerceNum(view.qtde_user) ??
+      coerceNum(view.usuarios_extra) ??
+      coerceNum(clienteRec.qtde_user) ??
+      coerceNum(clienteRec.usuarios_extra);
 
-  const planoEmpresas = empresasIncluidasDoPlano(planoRec);
-  const limiteEmpresasEnterprise = coerceNum(planoRec?.limite_empresas_enterprise);
+  const planoEmpresas = modeloAvulso ? 1 : empresasIncluidasDoPlano(planoRec);
+  const limiteEmpresasEnterprise = modeloAvulso ? null : coerceNum(planoRec?.limite_empresas_enterprise);
 
   const tokensAssinatura = coerceNum(a?.credito_ia_limite_mensal);
 
@@ -611,7 +614,7 @@ export function resolverLimitesEfetivos(view: ClienteAzoupAdminView): LimitesEff
     overrideEmpresas ?? totalComAdicionais(planoEmpresas, empresasAdicionais);
 
   return {
-    usuarios: overrideUsuarios ?? totalComAdicionais(planoUsuarios, usuariosAdicionais),
+    usuarios: overrideUsuarios ?? (modeloAvulso ? usuariosContratados : totalComAdicionais(planoUsuarios, usuariosAdicionais)),
     empresas: empresasLimiteContratado,
     armazenamento_gb:
       firstNumericFromKeys(ovRec, GB_COLUMN_CANDIDATES) ??
@@ -630,7 +633,7 @@ export function resolverLimitesEfetivos(view: ClienteAzoupAdminView): LimitesEff
     plano_usuarios: planoUsuarios,
     plano_empresas: planoEmpresas,
     limite_empresas_enterprise: limiteEmpresasEnterprise,
-    usuarios_adicionais: usuariosAdicionais,
+    usuarios_adicionais: modeloAvulso ? 0 : usuariosAdicionais,
     empresas_adicionais: empresasAdicionais,
     override_usuarios: overrideUsuarios,
     override_empresas: overrideEmpresas,
@@ -892,15 +895,33 @@ async function persistLimitesEmAssinaturaCliente(
   clienteId: string,
   valores: LimitesEffectivos,
 ): Promise<{ data: AssinaturaClienteRow; error: null } | { data: null; error: { message: string; details?: string; hint?: string; code?: string } }> {
-  const { data: cur, error: eSel } = await supabase
-    .from('assinaturas_clientes')
-    .select('id, credito_ia_extra, usuarios_adicionais, empresas_adicionais')
-    .eq('cliente_id', clienteId)
-    .order('data_inicio', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (eSel) return { data: null, error: eSel };
+  let cur: AssinaturaClienteRow | null = null;
+  {
+    const sel = await supabase
+      .from('assinaturas_clientes')
+      .select(
+        'id, credito_ia_extra, usuarios_adicionais, empresas_adicionais, modelo_cobranca, usuarios_contratados, usuarios_piso_anual, empresas_piso_anual',
+      )
+      .eq('cliente_id', clienteId)
+      .order('data_inicio', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (sel.error && /modelo_cobranca|usuarios_contratados|usuarios_piso|empresas_piso/i.test(sel.error.message)) {
+      const fb = await supabase
+        .from('assinaturas_clientes')
+        .select('id, credito_ia_extra, usuarios_adicionais, empresas_adicionais')
+        .eq('cliente_id', clienteId)
+        .order('data_inicio', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (fb.error) return { data: null, error: fb.error };
+      cur = (fb.data as AssinaturaClienteRow) ?? null;
+    } else if (sel.error) {
+      return { data: null, error: sel.error };
+    } else {
+      cur = (sel.data as AssinaturaClienteRow) ?? null;
+    }
+  }
   if (!cur) {
     return {
       data: null,
@@ -912,17 +933,53 @@ async function persistLimitesEmAssinaturaCliente(
     };
   }
 
+  const curRow = cur as AssinaturaClienteRow;
+  const avulso = `${curRow.modelo_cobranca ?? ''}`.trim().toLowerCase() === 'avulso';
+  const pisoUsuarios =
+    coerceNum(curRow.usuarios_piso_anual) ?? coerceNum(curRow.usuarios_contratados) ?? 1;
+  const pisoEmpresasExtras = coerceNum(curRow.empresas_piso_anual) ?? 0;
+
   const patch: Record<string, unknown> = {};
   if (valores.tokens_ia_mes !== null) {
-    const baseRaw = cur.credito_ia_extra;
+    const baseRaw = curRow.credito_ia_extra;
     const base = typeof baseRaw === 'number' && !Number.isNaN(baseRaw) ? baseRaw : 0;
     patch.credito_ia_extra = base + Math.trunc(valores.tokens_ia_mes);
   }
   if (valores.usuarios !== null) {
-    patch.usuarios_adicionais = Math.trunc(valores.usuarios);
+    const novo = Math.trunc(valores.usuarios);
+    if (avulso) {
+      if (novo < pisoUsuarios) {
+        return {
+          data: null,
+          error: {
+            message: `No modelo avulso não é possível reduzir usuários abaixo do piso do convite (${pisoUsuarios}).`,
+            code: 'ABAIXO_DO_PISO',
+          },
+        };
+      }
+      patch.usuarios_contratados = novo;
+    } else {
+      patch.usuarios_adicionais = novo;
+    }
   }
   if (valores.empresas !== null) {
-    patch.empresas_adicionais = Math.trunc(valores.empresas);
+    // UI grava total de empresas; no avulso a coluna é empresas_adicionais (extras além da 1 inclusa).
+    const total = Math.trunc(valores.empresas);
+    if (avulso) {
+      const extras = Math.max(0, total - 1);
+      if (extras < pisoEmpresasExtras) {
+        return {
+          data: null,
+          error: {
+            message: `No modelo avulso não é possível reduzir empresas abaixo do piso do convite (1 + ${pisoEmpresasExtras} extras).`,
+            code: 'ABAIXO_DO_PISO',
+          },
+        };
+      }
+      patch.empresas_adicionais = extras;
+    } else {
+      patch.empresas_adicionais = total;
+    }
   }
 
   if (Object.keys(patch).length === 0) {

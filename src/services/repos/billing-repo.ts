@@ -76,6 +76,11 @@ function normalizarBillingSettings(row: AdminBillingSettingsRow): AdminBillingSe
     trial_dias_padrao: trial,
     trial_days_default: trial,
     desconto_plano_anual_percent: numeroOuNulo(row.desconto_plano_anual_percent) ?? 0,
+    preco_usuario_avulso: numeroOuNulo(row.preco_usuario_avulso) ?? 99,
+    preco_empresa_avulso: numeroOuNulo(row.preco_empresa_avulso) ?? 99,
+    preco_modulo_ambos: numeroOuNulo(row.preco_modulo_ambos) ?? 99,
+    preco_conciliacao_avulso: numeroOuNulo(row.preco_conciliacao_avulso) ?? 99,
+    preco_integracao_avulso: numeroOuNulo(row.preco_integracao_avulso) ?? 99,
     promocao_ativa: Boolean(row.promocao_ativa),
     promocao_inicio: dataYmd(row.promocao_inicio),
     promocao_fim: dataYmd(row.promocao_fim),
@@ -89,6 +94,59 @@ function normalizarBillingSettings(row: AdminBillingSettingsRow): AdminBillingSe
     promocao_imagem_url: `${row.promocao_imagem_url ?? ''}`.trim() || null,
     updated_by_admin: `${row.updated_by_admin ?? ''}`.trim() || null,
   };
+}
+
+/** Preço unitário avulso ≥ 0 com até 2 casas. Aceita vírgula / máscara BR. */
+export function parsePrecoAvulsoReais(raw: string, rotulo: string): number {
+  const limpo = `${raw}`.trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
+  if (!limpo) throw new Error(`Informe o preço de ${rotulo}.`);
+  const n = Number(limpo);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`Informe um preço válido de ${rotulo}.`);
+  return Math.round(n * 100) / 100;
+}
+
+export type PrecosAvulsoPayload = {
+  preco_usuario_avulso: number;
+  preco_empresa_avulso: number;
+  preco_modulo_ambos: number;
+  preco_conciliacao_avulso: number;
+  preco_integracao_avulso: number;
+};
+
+export async function atualizarPrecosAvulso(
+  precos: PrecosAvulsoPayload,
+  adminEmail?: string | null,
+): Promise<AdminBillingSettingsRow> {
+  const atual = await obterBillingSettings();
+  const patch = {
+    ...precos,
+    updated_by_admin: adminEmail?.trim() || null,
+    updated_at: new Date().toISOString(),
+  };
+  if (atual?.id != null) {
+    const { data, error } = await supabase
+      .from('admin_billing_settings')
+      .update(patch as never)
+      .eq('id', atual.id)
+      .select('*')
+      .maybeSingle();
+    if (error) {
+      if (/preco_usuario_avulso|preco_empresa_avulso|preco_modulo_ambos|preco_conciliacao_avulso|preco_integracao_avulso/i.test(error.message)) {
+        throw new Error('Colunas de preço avulso ausentes. Rode supabase/sql/migration_asaas_cobranca_avulsa.sql no Supabase.');
+      }
+      throw new Error(error.message);
+    }
+    if (!data) throw new Error('Não foi possível atualizar admin_billing_settings.');
+    return normalizarBillingSettings(data as AdminBillingSettingsRow);
+  }
+  const { data, error } = await supabase
+    .from('admin_billing_settings')
+    .insert({ id: 1, ...patch } as never)
+    .select('*')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('Não foi possível criar admin_billing_settings.');
+  return normalizarBillingSettings(data as AdminBillingSettingsRow);
 }
 
 /** Percentual 0–100 com até duas casas. Aceita vírgula. */

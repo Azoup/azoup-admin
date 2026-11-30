@@ -1,6 +1,8 @@
-# Pré-cadastro ASAAS — contrato Confec
+# Pré-cadastro ASAAS — contrato Confec (legado)
 
-Contrato para implementar no **Confec** (`RNWebSupabase`) o fluxo de convite gerado pelo painel admin. O painel grava o pré-cadastro e o link; o Confec completa dados, cobra no ASAAS e provisiona o login.
+> **Cliente novo:** use o modelo **avulso** (`docs/PRE_CADASTRO_AVULSO.md` e Confec `PAINEL_ADMIN_CONVITE_AVULSO.md`). Este documento descreve o convite **legado** (plano nomeado + add-ons).
+
+Contrato para o fluxo legado gerado pelo painel admin. O painel grava o pré-cadastro e o link; o Confec completa dados, cobra no ASAAS e provisiona o login.
 
 ## 1. Objetivo
 

@@ -162,6 +162,17 @@ export interface AssinaturaClienteRow {
   asaas_subscription_id?: string | null;
   asaas_installment_id?: string | null;
   asaas_subscription_id_extras?: string | null;
+  /** `legado` | `avulso` — cobrança nova sem plano nomeado. */
+  modelo_cobranca?: 'legado' | 'avulso' | string | null;
+  /** No avulso: `confec` | `pdv` | `ambos`. */
+  modulo_cobranca?: 'confec' | 'pdv' | 'ambos' | string | null;
+  /** Total de usuários pagos no avulso (não é usuário adicional de plano). */
+  usuarios_contratados?: number | null;
+  usuarios_piso_anual?: number | null;
+  empresas_piso_anual?: number | null;
+  ecommerce_piso_anual?: number | null;
+  conciliacao_piso_anual?: number | null;
+  modulo_piso_anual?: string | null;
   pdv_assentos_contratados?: number | null;
   ecommerce_lojas_contratadas?: number | null;
   conciliacao_contas_contratadas?: number | null;
@@ -242,6 +253,15 @@ export interface AdminBillingSettingsRow {
   trial_dias_padrao?: number | null;
   trial_days_default?: number | null;
   desconto_plano_anual_percent?: number | null;
+  preco_pdv_assento?: number | null;
+  preco_ecommerce_loja?: number | null;
+  preco_conciliacao_conta?: number | null;
+  /** Cobrança avulsa (cliente novo). Defaults 99. Não altera preços legado. */
+  preco_usuario_avulso?: number | null;
+  preco_empresa_avulso?: number | null;
+  preco_modulo_ambos?: number | null;
+  preco_conciliacao_avulso?: number | null;
+  preco_integracao_avulso?: number | null;
   promocao_ativa?: boolean | null;
   promocao_inicio?: string | null;
   promocao_fim?: string | null;
@@ -318,11 +338,19 @@ export type PreCadastroStatus =
   | 'cancelado'
   | 'expirado';
 
+export type ModuloCobrancaAvulso = 'confec' | 'pdv' | 'ambos';
+export type ModeloCobrancaPreCadastro = 'legado' | 'avulso';
+
 export interface AdminPreCadastroRow {
   id: string;
   token: string;
   status: PreCadastroStatus | string;
-  plano_id: number;
+  /** Null no convite avulso. */
+  plano_id?: number | null;
+  modelo_cobranca?: ModeloCobrancaPreCadastro | string | null;
+  modulo_cobranca?: ModuloCobrancaAvulso | string | null;
+  /** Total de usuários no avulso (mín. 1). */
+  usuarios_contratados?: number | null;
   usuarios_adicionais: number;
   empresas_adicionais: number;
   pdv_assentos: number;
@@ -366,7 +394,11 @@ export interface AdminPreCadastroRow {
 }
 
 export type InserirPreCadastroInput = {
-  plano_id: number;
+  /** Obrigatório no legado; null/omitido no avulso. */
+  plano_id?: number | null;
+  modelo_cobranca?: ModeloCobrancaPreCadastro | null;
+  modulo_cobranca?: ModuloCobrancaAvulso | null;
+  usuarios_contratados?: number | null;
   usuarios_adicionais?: number;
   empresas_adicionais?: number;
   pdv_assentos?: number;

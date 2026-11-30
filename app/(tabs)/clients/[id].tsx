@@ -43,11 +43,13 @@ import { enriquecerAcompanhamentoCliente, type AcompanhamentoCliente } from '@/s
 import type { ClienteAzoupAdminView } from '@/src/types/azoup';
 import { dataCancelamentoAssinatura, dataVencimentoInadimplencia, rotuloStatusAssinatura } from '@/src/utils/assinatura-status';
 import {
+  isAssinaturaAvulso,
   isClienteAsaas,
   listarModulosContratados,
   rotuloBillingType,
   rotuloCicloCobranca,
   rotuloCupomAssinatura,
+  rotuloModuloCobranca,
   rotuloPacoteAssinatura,
   rotuloPromocaoResumo,
   rotuloProvedor,
@@ -128,6 +130,7 @@ export default function ClientDetailScreen() {
   });
 
   const clienteAsaas = isClienteAsaas(data);
+  const assinaturaAvulso = isAssinaturaAvulso(data?.assinatura);
 
   const servicosQ = useQuery({
     queryKey: ['stripe_servicos_contratados'],
@@ -575,9 +578,33 @@ export default function ClientDetailScreen() {
         {clienteAsaas ? (
           <Meta label="Customer ASAAS" value={`${data.asaas_customer_id ?? ''}`.trim() || '—'} />
         ) : null}
-        <Meta label="Plano" value={data.plano?.nome ?? '—'} />
+        {assinaturaAvulso ? (
+          <>
+            <Meta label="Modelo" value="Cobrança avulsa" />
+            <Meta label="Módulo" value={rotuloModuloCobranca(data.assinatura?.modulo_cobranca)} />
+            <Meta
+              label="Usuários"
+              value={`${Number(data.assinatura?.usuarios_contratados) || 0} (piso ${Number(data.assinatura?.usuarios_piso_anual) || Number(data.assinatura?.usuarios_contratados) || 0})`}
+            />
+            <Meta
+              label="Empresas extras"
+              value={`${Number(data.assinatura?.empresas_adicionais) || 0} (1 inclusa · piso extras ${Number(data.assinatura?.empresas_piso_anual) || 0})`}
+            />
+            <Meta
+              label="Bancos"
+              value={`${Number(data.assinatura?.conciliacao_contas_contratadas) || 0} (piso ${Number(data.assinatura?.conciliacao_piso_anual) || 0})`}
+            />
+            <Meta
+              label="Lojas / integrações"
+              value={`${Number(data.assinatura?.ecommerce_lojas_contratadas) || 0} (piso ${Number(data.assinatura?.ecommerce_piso_anual) || 0})`}
+            />
+            <Meta label="Piso do módulo" value={rotuloModuloCobranca(data.assinatura?.modulo_piso_anual ?? data.assinatura?.modulo_cobranca)} />
+          </>
+        ) : (
+          <Meta label="Plano" value={data.plano?.nome ?? '—'} />
+        )}
         <Meta label="Ciclo" value={rotuloCicloCobranca(data.assinatura?.ciclo_cobranca)} />
-        {!clienteAsaas ? (
+        {!clienteAsaas && !assinaturaAvulso ? (
           <Meta
             label="Serviços contratados"
             value={
@@ -626,13 +653,15 @@ export default function ClientDetailScreen() {
                     : formatBRLFromCentavos(data.plano?.valor_mensal_centavos)
           }
         />
-        <View style={{ gap: 4, marginTop: 4, marginBottom: 4 }}>
-          <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 13 }}>Módulos contratados</Text>
-          {listarModulosContratados(data.assinatura).map((modulo) => (
-            <Meta key={modulo.chave} label={modulo.label} value={modulo.resumo} />
-          ))}
-        </View>
-        <Meta label="Pacote / adicionais" value={rotuloPacoteAssinatura(data.assinatura)} />
+        {!assinaturaAvulso ? (
+          <View style={{ gap: 4, marginTop: 4, marginBottom: 4 }}>
+            <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 13 }}>Módulos contratados</Text>
+            {listarModulosContratados(data.assinatura).map((modulo) => (
+              <Meta key={modulo.chave} label={modulo.label} value={modulo.resumo} />
+            ))}
+          </View>
+        ) : null}
+        <Meta label={assinaturaAvulso ? 'Pacote' : 'Pacote / adicionais'} value={rotuloPacoteAssinatura(data.assinatura)} />
         {clienteAsaas ? (
           <>
             <Meta label="Promoção" value={rotuloPromocaoResumo(data.assinatura)} />
@@ -692,10 +721,12 @@ export default function ClientDetailScreen() {
         ) : (
           <Meta label="Cupom de desconto" value="Não" />
         )}
-        <Meta
-          label="Adicionais"
-          value={`usuários ${data.assinatura?.usuarios_adicionais ?? data.assinatura?.usuarios_extras ?? 0} · empresas ${data.assinatura?.empresas_adicionais ?? data.assinatura?.empresas_extras ?? 0}`}
-        />
+        {!assinaturaAvulso ? (
+          <Meta
+            label="Adicionais"
+            value={`usuários ${data.assinatura?.usuarios_adicionais ?? data.assinatura?.usuarios_extras ?? 0} · empresas ${data.assinatura?.empresas_adicionais ?? data.assinatura?.empresas_extras ?? 0}`}
+          />
+        ) : null}
         {!clienteAsaas ? (
           <>
             <Meta label="Stripe subscription" value={data.assinatura?.stripe_subscription_id ?? '—'} />
@@ -806,9 +837,14 @@ export default function ClientDetailScreen() {
       </ScreenCard>
 
       <ScreenCard>
-        <SectionTitle>Limites efetivos (plano + override)</SectionTitle>
+        <SectionTitle>{assinaturaAvulso ? 'Limites efetivos (avulso + override)' : 'Limites efetivos (plano + override)'}</SectionTitle>
         <Meta label="Usuários (total)" value={String(efetivos?.usuarios ?? '—')} />
-        {efetivos?.override_usuarios == null && (efetivos?.plano_usuarios != null || efetivos?.usuarios_adicionais) ? (
+        {assinaturaAvulso ? (
+          <Meta
+            label="Composição usuários"
+            value={`contratados ${Number(data.assinatura?.usuarios_contratados) || 0} · piso ${Number(data.assinatura?.usuarios_piso_anual) || Number(data.assinatura?.usuarios_contratados) || 0}`}
+          />
+        ) : efetivos?.override_usuarios == null && (efetivos?.plano_usuarios != null || efetivos?.usuarios_adicionais) ? (
           <Meta
             label="Composição usuários"
             value={`plano ${efetivos?.plano_usuarios ?? 0} + adicionais ${efetivos?.usuarios_adicionais ?? 0}`}
@@ -817,7 +853,12 @@ export default function ClientDetailScreen() {
           <Meta label="Override usuários" value={String(efetivos.override_usuarios)} />
         ) : null}
         <Meta label="Limite empresas (contratado)" value={String(efetivos?.empresas ?? '—')} />
-        {efetivos?.override_empresas == null && efetivos?.plano_empresas != null ? (
+        {assinaturaAvulso ? (
+          <Meta
+            label="Composição limite"
+            value={`1 inclusa + ${efetivos?.empresas_adicionais ?? 0} extras · piso extras ${Number(data.assinatura?.empresas_piso_anual) || 0}`}
+          />
+        ) : efetivos?.override_empresas == null && efetivos?.plano_empresas != null ? (
           <Meta
             label="Composição limite"
             value={`inclusas ${efetivos.plano_empresas} + adicionais ${efetivos.empresas_adicionais ?? 0}`}
@@ -843,13 +884,22 @@ export default function ClientDetailScreen() {
       <ScreenCard>
         <SectionTitle>Personalização de limites</SectionTitle>
         <Text style={{ color: theme.textMuted, fontSize: 13, marginBottom: 8 }}>
-          Campos começam vazios. Preencha só o que deseja alterar — o restante permanece igual no banco.
+          {assinaturaAvulso
+            ? 'Avulso: não reduza abaixo do piso do convite. Usuários = total contratado; empresas = total (1 inclusa + extras).'
+            : 'Campos começam vazios. Preencha só o que deseja alterar — o restante permanece igual no banco.'}
         </Text>
         {!canEditLimits ? (
           <Text style={{ color: theme.warning, fontWeight: '600' }}>Seu papel não permite edição.</Text>
         ) : (
           <>
-            <FormField label="Usuários adicionais" helper="Vazio = não alterar · preenchido = novo total na assinatura">
+            <FormField
+              label={assinaturaAvulso ? 'Usuários contratados (total)' : 'Usuários adicionais'}
+              helper={
+                assinaturaAvulso
+                  ? `Vazio = não alterar · mínimo do piso: ${Number(data.assinatura?.usuarios_piso_anual) || Number(data.assinatura?.usuarios_contratados) || 1}`
+                  : 'Vazio = não alterar · preenchido = novo total na assinatura'
+              }
+            >
               <FormInput keyboardType="number-pad" value={limU} onChangeText={setLimU} placeholder="—" />
             </FormField>
             <FormField label="Armazenamento (GB)" helper="Vazio = não alterar · preenchido = novo limite administrativo">
