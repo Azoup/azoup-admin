@@ -8,7 +8,9 @@ Rode no Supabase compartilhado **antes** do primeiro convite novo:
 
 `supabase/sql/migration_asaas_cobranca_avulsa.sql`
 
-## Convite novo (padrão no painel)
+## Convite novo (único modelo no painel)
+
+O formulário de pré-cadastro só gera convite avulso (sem toggle legado).
 
 - `modelo_cobranca = avulso`
 - `modulo_cobranca` = `confec` | `pdv` | `ambos`
@@ -19,10 +21,6 @@ Rode no Supabase compartilhado **antes** do primeiro convite novo:
 Preços em `admin_billing_settings`: `preco_usuario_avulso`, `preco_empresa_avulso`, `preco_modulo_ambos`, `preco_conciliacao_avulso`, `preco_integracao_avulso` (tela Cobrança → Preços da cobrança avulsa).
 
 Quote: `src/utils/pre-cadastro-quote.ts` → `quoteAvulso` (espelho Confec). Exemplo @ 99: 3 users + ambos + 3 empresas + 1 banco + 1 loja = **R$ 891**/mês.
-
-## Convite legado
-
-Toggle “Convite legado” no pré-cadastro: plano nomeado + `usuarios_adicionais` + PDV assento + preços antigos. Ver `docs/PRE_CADASTRO_ASAAS_CONFEC.md`.
 
 ## Ficha do cliente
 

@@ -12,7 +12,7 @@ const LINKS = [
   {
     href: '/billing/pre-cadastro' as const,
     title: 'Pré-cadastro ASAAS',
-    body: 'Convite avulso (padrão) ou legado: define módulo/quantidades e gera o link do Confec para pagar.',
+    body: 'Define módulo/quantidades da cobrança avulsa e gera o link do Confec para pagar.',
     icon: 'user-plus' as const,
   },
   {

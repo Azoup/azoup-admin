@@ -1,8 +1,8 @@
 # Pré-cadastro ASAAS — contrato Confec (legado)
 
-> **Cliente novo:** use o modelo **avulso** (`docs/PRE_CADASTRO_AVULSO.md` e Confec `PAINEL_ADMIN_CONVITE_AVULSO.md`). Este documento descreve o convite **legado** (plano nomeado + add-ons).
+> **Não gera mais convite novo.** O painel só cria cobrança **avulsa** (`docs/PRE_CADASTRO_AVULSO.md`). Este documento permanece só para convites/assinaturas **já existentes** no modelo legado (plano nomeado + add-ons).
 
-Contrato para o fluxo legado gerado pelo painel admin. O painel grava o pré-cadastro e o link; o Confec completa dados, cobra no ASAAS e provisiona o login.
+Contrato do fluxo legado: o Confec completa dados, cobra no ASAAS e provisiona o login.
 
 ## 1. Objetivo
 

@@ -15,7 +15,6 @@ import {
 } from 'react-native';
 
 import { BackLink } from '@/components/ui/BackLink';
-import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
 import { FormInput } from '@/components/ui/FormInput';
 import { FormSelect } from '@/components/ui/FormSelect';
@@ -41,16 +40,11 @@ import {
   isModeloAvulso,
   linkConvitePreCadastro,
   precoConciliacaoAvulsoDeSettings,
-  precoConciliacaoDeSettings,
-  precoEcommerceDeSettings,
   precoEmpresaAvulsoDeSettings,
-  precoEmpresaDoPlano,
   precoIntegracaoAvulsoDeSettings,
   precoModuloAmbosDeSettings,
-  precoPdvDeSettings,
   precoUsuarioAvulsoDeSettings,
   quoteAvulso,
-  quotePreCadastro,
   rotuloModuloAvulso,
   valorAnualEfetivo,
   valorMensalEfetivo,
@@ -236,13 +230,9 @@ export default function PreCadastroAsaasScreen() {
   const ultimoCnpjBuscado = useRef('');
   const ultimoCepBuscado = useRef('');
 
-  const [conviteLegado, setConviteLegado] = useState(false);
   const [moduloAvulso, setModuloAvulso] = useState<ModuloCobrancaAvulso | null>('ambos');
   const [usuariosContratados, setUsuariosContratados] = useState(1);
-  const [planoId, setPlanoId] = useState<string | null>(null);
-  const [usuariosAdicionais, setUsuariosAdicionais] = useState(0);
   const [empresasAdicionais, setEmpresasAdicionais] = useState(0);
-  const [pdvAssentos, setPdvAssentos] = useState(0);
   const [ecommerceLojas, setEcommerceLojas] = useState(0);
   const [conciliacaoContas, setConciliacaoContas] = useState(0);
   const [overrideMensal, setOverrideMensal] = useState('');
@@ -266,10 +256,9 @@ export default function PreCadastroAsaasScreen() {
     setBairroEmpresa('');
     setCidadeEmpresa('');
     setEstadoEmpresa('');
-    setPlanoId(null);
-    setUsuariosAdicionais(0);
+    setModuloAvulso('ambos');
+    setUsuariosContratados(1);
     setEmpresasAdicionais(0);
-    setPdvAssentos(0);
     setEcommerceLojas(0);
     setConciliacaoContas(0);
     setOverrideMensal('');
@@ -402,28 +391,6 @@ export default function PreCadastroAsaasScreen() {
     void preencherPorCep(digits);
   }
 
-  const planosAtivos = useMemo(
-    () =>
-      (planosQuery.data ?? []).filter((p) => {
-        if (p.ativo === false) return false;
-        if (`${p.nome ?? ''}`.toLowerCase().includes('trial')) return false;
-        // Plano interno Avulso não aparece na seleção legado.
-        if (p.exibir_para_clientes === false && `${p.nome ?? ''}`.trim().toLowerCase() === 'avulso') return false;
-        return true;
-      }),
-    [planosQuery.data],
-  );
-
-  const planoOptions = useMemo(() => planosAtivos.map((p) => String(p.id)), [planosAtivos]);
-  const planoLabels = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const p of planosAtivos) {
-      const base = Number(p.preco_base) || 0;
-      map[String(p.id)] = `${p.nome ?? p.id} · ${formatBRLFromReais(base)}`;
-    }
-    return map;
-  }, [planosAtivos]);
-
   const planosPorId = useMemo(() => {
     const map = new Map<number, PlanoAssinaturaRow>();
     for (const p of planosQuery.data ?? []) {
@@ -432,58 +399,23 @@ export default function PreCadastroAsaasScreen() {
     return map;
   }, [planosQuery.data]);
 
-  const planoSelecionado = useMemo(
-    () => planosAtivos.find((p) => String(p.id) === planoId) ?? null,
-    [planosAtivos, planoId],
-  );
-
   const quote = useMemo(() => {
+    if (!moduloAvulso) return null;
     const settings = settingsQuery.data;
-    const descontoAnualPercent = Number(settings?.desconto_plano_anual_percent) || 0;
-    if (!conviteLegado) {
-      if (!moduloAvulso) return null;
-      return quoteAvulso({
-        modulo: moduloAvulso,
-        usuariosContratados: Math.max(1, clampQty(usuariosContratados)),
-        empresasAdicionais: clampQty(empresasAdicionais),
-        conciliacaoContas: clampQty(conciliacaoContas),
-        integracoes: clampQty(ecommerceLojas),
-        precoUsuario: precoUsuarioAvulsoDeSettings(settings),
-        precoEmpresa: precoEmpresaAvulsoDeSettings(settings),
-        precoModuloAmbos: precoModuloAmbosDeSettings(settings),
-        precoConciliacao: precoConciliacaoAvulsoDeSettings(settings),
-        precoIntegracao: precoIntegracaoAvulsoDeSettings(settings),
-        descontoAnualPercent,
-      });
-    }
-    if (!planoSelecionado) return null;
-    return quotePreCadastro({
-      planoNome: planoSelecionado.nome,
-      precoBase: Number(planoSelecionado.preco_base) || 0,
-      precoUsuario: Number(planoSelecionado.preco_usuario_adicional) || 0,
-      precoEmpresa: precoEmpresaDoPlano(planoSelecionado),
-      precoPdv: precoPdvDeSettings(settings),
-      precoEcommerce: precoEcommerceDeSettings(settings),
-      precoConciliacao: precoConciliacaoDeSettings(settings),
-      usuariosAdicionais: clampQty(usuariosAdicionais),
+    return quoteAvulso({
+      modulo: moduloAvulso,
+      usuariosContratados: Math.max(1, clampQty(usuariosContratados)),
       empresasAdicionais: clampQty(empresasAdicionais),
-      pdvAssentos: clampQty(pdvAssentos),
-      ecommerceLojas: clampQty(ecommerceLojas),
       conciliacaoContas: clampQty(conciliacaoContas),
-      descontoAnualPercent,
+      integracoes: clampQty(ecommerceLojas),
+      precoUsuario: precoUsuarioAvulsoDeSettings(settings),
+      precoEmpresa: precoEmpresaAvulsoDeSettings(settings),
+      precoModuloAmbos: precoModuloAmbosDeSettings(settings),
+      precoConciliacao: precoConciliacaoAvulsoDeSettings(settings),
+      precoIntegracao: precoIntegracaoAvulsoDeSettings(settings),
+      descontoAnualPercent: Number(settings?.desconto_plano_anual_percent) || 0,
     });
-  }, [
-    conviteLegado,
-    moduloAvulso,
-    usuariosContratados,
-    planoSelecionado,
-    settingsQuery.data,
-    usuariosAdicionais,
-    empresasAdicionais,
-    pdvAssentos,
-    ecommerceLojas,
-    conciliacaoContas,
-  ]);
+  }, [moduloAvulso, usuariosContratados, settingsQuery.data, empresasAdicionais, ecommerceLojas, conciliacaoContas]);
 
   const mensalOverrideNum = useMemo(() => {
     if (!overrideMensal.trim()) return null;
@@ -530,10 +462,9 @@ export default function PreCadastroAsaasScreen() {
   const salvarMutation = useMutation({
     mutationFn: async () => {
       if (!canManageBilling) throw new Error('Sem permissão para gerar pré-cadastro.');
-      if (!quote) throw new Error(conviteLegado ? 'Selecione um plano.' : 'Selecione o módulo e as quantidades.');
-      if (conviteLegado && !planoSelecionado) throw new Error('Selecione um plano.');
-      if (!conviteLegado && !moduloAvulso) throw new Error('Selecione o módulo (Confec, PDV ou ambos).');
-      if (!conviteLegado && clampQty(usuariosContratados) < 1) {
+      if (!quote) throw new Error('Selecione o módulo e as quantidades.');
+      if (!moduloAvulso) throw new Error('Selecione o módulo (Confec, PDV ou ambos).');
+      if (clampQty(usuariosContratados) < 1) {
         throw new Error('Informe ao menos 1 usuário contratado.');
       }
       if (overrideMensal.trim() && mensalOverrideNum == null) {
@@ -546,7 +477,13 @@ export default function PreCadastroAsaasScreen() {
         throw new Error('Valor mensal abaixo do mínimo ASAAS (R$ 5,00). Ajuste o pacote ou o override.');
       }
 
-      const comum = {
+      const row = await inserirPreCadastro({
+        modelo_cobranca: 'avulso',
+        modulo_cobranca: moduloAvulso,
+        usuarios_contratados: Math.max(1, clampQty(usuariosContratados)),
+        plano_id: null,
+        usuarios_adicionais: 0,
+        pdv_assentos: 0,
         empresas_adicionais: clampQty(empresasAdicionais),
         ecommerce_lojas: clampQty(ecommerceLojas),
         conciliacao_contas: clampQty(conciliacaoContas),
@@ -575,28 +512,8 @@ export default function PreCadastroAsaasScreen() {
         cidade_empresa: cidadeEmpresa.trim() || null,
         estado_empresa: estadoEmpresa.trim().toUpperCase() || null,
         criado_por_admin: adminProfile?.email ?? null,
-        status: 'link_gerado' as const,
-      };
-
-      const row = await inserirPreCadastro(
-        conviteLegado
-          ? {
-              ...comum,
-              modelo_cobranca: 'legado',
-              plano_id: Number(planoSelecionado!.id),
-              usuarios_adicionais: clampQty(usuariosAdicionais),
-              pdv_assentos: clampQty(pdvAssentos),
-            }
-          : {
-              ...comum,
-              modelo_cobranca: 'avulso',
-              modulo_cobranca: moduloAvulso!,
-              usuarios_contratados: Math.max(1, clampQty(usuariosContratados)),
-              plano_id: null,
-              usuarios_adicionais: 0,
-              pdv_assentos: 0,
-            },
-      );
+        status: 'link_gerado',
+      });
 
       await registrarAuditoria(
         { id: adminProfile?.id, email: adminProfile?.email },
@@ -607,7 +524,7 @@ export default function PreCadastroAsaasScreen() {
           valores_anteriores: {},
           valores_novos: {
             token: row.token,
-            modelo_cobranca: row.modelo_cobranca ?? (conviteLegado ? 'legado' : 'avulso'),
+            modelo_cobranca: row.modelo_cobranca ?? 'avulso',
             modulo_cobranca: row.modulo_cobranca ?? null,
             usuarios_contratados: row.usuarios_contratados ?? null,
             plano_id: row.plano_id,
@@ -958,149 +875,62 @@ export default function PreCadastroAsaasScreen() {
 
               <View style={styles.modalBlock}>
                 <SectionLabel>Pacote</SectionLabel>
-                <FormCheckbox
-                  label="Convite legado (plano nomeado + PDV assento)"
-                  checked={conviteLegado}
-                  onCheckedChange={setConviteLegado}
-                />
-
-                {!conviteLegado ? (
-                  <View style={{ gap: 14 }}>
-                    <FormField label="Módulo" required>
-                      <FormSelect
-                        options={MODULO_OPTIONS}
-                        value={moduloAvulso}
-                        onChange={(v) => setModuloAvulso((v as ModuloCobrancaAvulso) || null)}
-                        labels={MODULO_LABELS}
-                        placeholder="Selecione o módulo"
-                      />
-                    </FormField>
-                    <View style={[styles.inclusoBox, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}>
-                      <Text style={{ fontWeight: '800', color: theme.headerText }}>Cobrança avulsa</Text>
-                      <Text style={{ color: theme.textMuted }}>
-                        1 empresa inclusa · preços unitários em Cobrança → Preços avulso. Sem plano nomeado.
-                      </Text>
-                    </View>
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ fontWeight: '700', color: theme.headerText }}>Usuários contratados</Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                        Mínimo 1 · {formatBRLFromReais(precoUsuarioAvulsoDeSettings(settingsQuery.data))}/usuário/mês
-                      </Text>
-                      <QtyStepper value={usuariosContratados} onChange={setUsuariosContratados} min={1} />
-                    </View>
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ fontWeight: '700', color: theme.headerText }}>Empresas adicionais</Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                        Além da 1 inclusa · {formatBRLFromReais(precoEmpresaAvulsoDeSettings(settingsQuery.data))}/mês
-                      </Text>
-                      <QtyStepper value={empresasAdicionais} onChange={setEmpresasAdicionais} />
-                    </View>
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ fontWeight: '700', color: theme.headerText }}>Bancos (conciliação)</Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                        {formatBRLFromReais(precoConciliacaoAvulsoDeSettings(settingsQuery.data))}/banco/mês
-                      </Text>
-                      <QtyStepper value={conciliacaoContas} onChange={setConciliacaoContas} />
-                    </View>
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ fontWeight: '700', color: theme.headerText }}>Lojas / integrações</Text>
-                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                        {formatBRLFromReais(precoIntegracaoAvulsoDeSettings(settingsQuery.data))}/loja/mês
-                      </Text>
-                      <QtyStepper value={ecommerceLojas} onChange={setEcommerceLojas} />
-                    </View>
-                    {moduloAvulso === 'ambos' ? (
-                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                        Confec e PDV: +{formatBRLFromReais(precoModuloAmbosDeSettings(settingsQuery.data))} (uma vez na conta)
-                      </Text>
-                    ) : null}
+                <View style={{ gap: 14 }}>
+                  <FormField label="Módulo" required>
+                    <FormSelect
+                      options={MODULO_OPTIONS}
+                      value={moduloAvulso}
+                      onChange={(v) => setModuloAvulso((v as ModuloCobrancaAvulso) || null)}
+                      labels={MODULO_LABELS}
+                      placeholder="Selecione o módulo"
+                    />
+                  </FormField>
+                  <View style={[styles.inclusoBox, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}>
+                    <Text style={{ fontWeight: '800', color: theme.headerText }}>Cobrança avulsa</Text>
+                    <Text style={{ color: theme.textMuted }}>
+                      1 empresa inclusa · preços unitários em Cobrança → Preços avulso. Sem plano nomeado.
+                    </Text>
                   </View>
-                ) : (
-                  <>
-                    <FormField label="Plano" required>
-                      <FormSelect
-                        options={planoOptions}
-                        value={planoId}
-                        onChange={setPlanoId}
-                        labels={planoLabels}
-                        placeholder={planosQuery.isLoading ? 'Carregando planos…' : 'Selecione o plano'}
-                        disabled={planosQuery.isLoading}
-                      />
-                    </FormField>
-
-                    {planoSelecionado ? (
-                      <View style={[styles.inclusoBox, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}>
-                        <Text style={{ fontWeight: '800', color: theme.headerText }}>Incluso no plano</Text>
-                        <Text style={{ color: theme.textMuted }}>
-                          {Number(planoSelecionado.usuarios_inclusos) || 0}{' '}
-                          {(Number(planoSelecionado.usuarios_inclusos) || 0) === 1 ? 'usuário' : 'usuários'}
-                          {' · '}
-                          {Number(planoSelecionado.empresas_incluidas) || 0}{' '}
-                          {(Number(planoSelecionado.empresas_incluidas) || 0) === 1 ? 'empresa' : 'empresas'}
-                          {Number(planoSelecionado.armazenamento_gb) > 0
-                            ? ` · ${Number(planoSelecionado.armazenamento_gb)} GB`
-                            : ''}
-                          {Number(planoSelecionado.credito_ia_mensal) > 0
-                            ? ` · ${Number(planoSelecionado.credito_ia_mensal).toLocaleString('pt-BR')} créditos IA/mês`
-                            : ''}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    <View style={{ gap: 14 }}>
-                      <View style={{ gap: 6 }}>
-                        <Text style={{ fontWeight: '700', color: theme.headerText }}>Usuários adicionais</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                          Inclusos: {Number(planoSelecionado?.usuarios_inclusos) || 0}
-                          {Number(planoSelecionado?.preco_usuario_adicional) > 0
-                            ? ` · extra ${formatBRLFromReais(Number(planoSelecionado?.preco_usuario_adicional))}/mês`
-                            : ''}
-                        </Text>
-                        <QtyStepper value={usuariosAdicionais} onChange={setUsuariosAdicionais} />
-                      </View>
-                      <View style={{ gap: 6 }}>
-                        <Text style={{ fontWeight: '700', color: theme.headerText }}>Empresas adicionais</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                          Inclusas: {Number(planoSelecionado?.empresas_incluidas) || 0}
-                          {` · extra ${formatBRLFromReais(precoEmpresaDoPlano(planoSelecionado))}/mês`}
-                        </Text>
-                        <QtyStepper value={empresasAdicionais} onChange={setEmpresasAdicionais} />
-                      </View>
-                      <View style={{ gap: 6 }}>
-                        <Text style={{ fontWeight: '700', color: theme.headerText }}>Assentos PDV</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                          Inclusos: 0 · {formatBRLFromReais(precoPdvDeSettings(settingsQuery.data))}/assento/mês
-                        </Text>
-                        <QtyStepper value={pdvAssentos} onChange={setPdvAssentos} />
-                      </View>
-                      <View style={{ gap: 6 }}>
-                        <Text style={{ fontWeight: '700', color: theme.headerText }}>Lojas e-commerce</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                          Inclusas: 0 · {formatBRLFromReais(precoEcommerceDeSettings(settingsQuery.data))}/loja/mês
-                        </Text>
-                        <QtyStepper value={ecommerceLojas} onChange={setEcommerceLojas} />
-                      </View>
-                      <View style={{ gap: 6 }}>
-                        <Text style={{ fontWeight: '700', color: theme.headerText }}>Contas conciliação</Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                          Inclusas: 0
-                          {precoConciliacaoDeSettings(settingsQuery.data) > 0
-                            ? ` · ${formatBRLFromReais(precoConciliacaoDeSettings(settingsQuery.data))}/conta/mês`
-                            : ' · sem cobrança unitária configurada'}
-                        </Text>
-                        <QtyStepper value={conciliacaoContas} onChange={setConciliacaoContas} />
-                      </View>
-                    </View>
-                  </>
-                )}
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontWeight: '700', color: theme.headerText }}>Usuários contratados</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                      Mínimo 1 · {formatBRLFromReais(precoUsuarioAvulsoDeSettings(settingsQuery.data))}/usuário/mês
+                    </Text>
+                    <QtyStepper value={usuariosContratados} onChange={setUsuariosContratados} min={1} />
+                  </View>
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontWeight: '700', color: theme.headerText }}>Empresas adicionais</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                      Além da 1 inclusa · {formatBRLFromReais(precoEmpresaAvulsoDeSettings(settingsQuery.data))}/mês
+                    </Text>
+                    <QtyStepper value={empresasAdicionais} onChange={setEmpresasAdicionais} />
+                  </View>
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontWeight: '700', color: theme.headerText }}>Bancos (conciliação)</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                      {formatBRLFromReais(precoConciliacaoAvulsoDeSettings(settingsQuery.data))}/banco/mês
+                    </Text>
+                    <QtyStepper value={conciliacaoContas} onChange={setConciliacaoContas} />
+                  </View>
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontWeight: '700', color: theme.headerText }}>Lojas / integrações</Text>
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                      {formatBRLFromReais(precoIntegracaoAvulsoDeSettings(settingsQuery.data))}/loja/mês
+                    </Text>
+                    <QtyStepper value={ecommerceLojas} onChange={setEcommerceLojas} />
+                  </View>
+                  {moduloAvulso === 'ambos' ? (
+                    <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                      Confec e PDV: +{formatBRLFromReais(precoModuloAmbosDeSettings(settingsQuery.data))} (uma vez na conta)
+                    </Text>
+                  ) : null}
+                </View>
               </View>
 
               <View style={styles.modalBlock}>
                 <SectionLabel>Valores</SectionLabel>
                 {!quote ? (
-                  <Text style={{ color: theme.textMuted }}>
-                    {conviteLegado ? 'Selecione um plano para ver a cotação.' : 'Selecione o módulo para ver a cotação.'}
-                  </Text>
+                  <Text style={{ color: theme.textMuted }}>Selecione o módulo para ver a cotação.</Text>
                 ) : (
                   <>
                     {quote.linhas.map((linha) => (
@@ -1169,7 +999,7 @@ export default function PreCadastroAsaasScreen() {
                     label={salvarMutation.isPending ? 'Salvando…' : 'Salvar e gerar link'}
                     loading={salvarMutation.isPending}
                     onPress={() => salvarMutation.mutate()}
-                    disabled={conviteLegado ? !planoId : !moduloAvulso}
+                    disabled={!moduloAvulso}
                     style={{ flex: 1 }}
                   />
                 </>
