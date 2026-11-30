@@ -43,6 +43,14 @@ export interface ClienteAzoupRow {
   /** `asaas` | `stripe` — definido no link de cadastro. */
   provedor_pagamento?: string | null;
   asaas_customer_id?: string | null;
+  /** Elegível a Acompanhamento / Pendências / Agendamentos. */
+  tem_reuniao?: boolean | null;
+  /** Legado: não consome reunioes_saldo. */
+  reunioes_ilimitadas?: boolean | null;
+  reunioes_saldo?: number | null;
+  implantacao_contratada?: boolean | null;
+  implantacao_asaas_payment_id?: string | null;
+  reuniao_avulsa_asaas_payment_id?: string | null;
   aceitou_termos?: boolean | null;
   aceitou_termos_em?: string | null;
   empresas_extra?: number | null;
@@ -262,6 +270,9 @@ export interface AdminBillingSettingsRow {
   preco_modulo_ambos?: number | null;
   preco_conciliacao_avulso?: number | null;
   preco_integracao_avulso?: number | null;
+  preco_implantacao?: number | null;
+  reunioes_por_implantacao?: number | null;
+  preco_reuniao_avulsa?: number | null;
   promocao_ativa?: boolean | null;
   promocao_inicio?: string | null;
   promocao_fim?: string | null;

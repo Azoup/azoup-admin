@@ -87,16 +87,28 @@ function dadosDigisacDaConversa(
 }
 
 /** Colunas reais de `clientes_azoup` no schema Azoup (sem nome_fantasia/razao_social/celular). */
-const CLIENTE_SELECT_COLS = 'id,nome,email,telefone,created_at';
+const CLIENTE_SELECT_COLS =
+  'id,nome,email,telefone,created_at,tem_reuniao,reunioes_ilimitadas,reunioes_saldo,implantacao_contratada';
+const CLIENTE_SELECT_COLS_LEGADO = 'id,nome,email,telefone,created_at';
 
 async function buscarClientesPorIds(ids: string[]): Promise<Map<string, ClienteAzoupRow>> {
   const map = new Map<string, ClienteAzoupRow>();
   if (!ids.length) return map;
 
-  const { data, error } = await supabase.from('clientes_azoup').select(CLIENTE_SELECT_COLS).in('id', ids);
-
-  if (error) throw new Error(error.message);
-  for (const c of (data ?? []) as ClienteAzoupRow[]) {
+  let data: ClienteAzoupRow[] | null = null;
+  {
+    const com = await supabase.from('clientes_azoup').select(CLIENTE_SELECT_COLS).in('id', ids);
+    if (com.error && /tem_reuniao|reunioes_/i.test(com.error.message)) {
+      const legado = await supabase.from('clientes_azoup').select(CLIENTE_SELECT_COLS_LEGADO).in('id', ids);
+      if (legado.error) throw new Error(legado.error.message);
+      data = (legado.data ?? []) as ClienteAzoupRow[];
+    } else if (com.error) {
+      throw new Error(com.error.message);
+    } else {
+      data = (com.data ?? []) as ClienteAzoupRow[];
+    }
+  }
+  for (const c of data ?? []) {
     map.set(c.id, c);
   }
   return map;
@@ -149,12 +161,22 @@ async function anexarEmpresaCadastrada(clientes: ClienteAzoupRow[]): Promise<Cli
   }));
 }
 
-export async function listarClientesParaSelecao(): Promise<ClienteAzoupRow[]> {
-  const { data, error } = await supabase
-    .from('clientes_azoup')
-    .select(CLIENTE_SELECT_COLS)
-    .order('nome', { ascending: true });
+export async function listarClientesParaSelecao(opts?: {
+  /** Só quem aparece em Acompanhamento / Pendências / Agendamentos. */
+  apenasComReuniao?: boolean;
+}): Promise<ClienteAzoupRow[]> {
+  let query = supabase.from('clientes_azoup').select(CLIENTE_SELECT_COLS).order('nome', { ascending: true });
+  if (opts?.apenasComReuniao) query = query.eq('tem_reuniao', true);
 
+  const { data, error } = await query;
+  if (error && /tem_reuniao|reunioes_/i.test(error.message)) {
+    const legado = await supabase
+      .from('clientes_azoup')
+      .select(CLIENTE_SELECT_COLS_LEGADO)
+      .order('nome', { ascending: true });
+    if (legado.error) throw new Error(legado.error.message);
+    return anexarEmpresaCadastrada((legado.data ?? []) as ClienteAzoupRow[]);
+  }
   if (error) throw new Error(error.message);
   return anexarEmpresaCadastrada((data ?? []) as ClienteAzoupRow[]);
 }

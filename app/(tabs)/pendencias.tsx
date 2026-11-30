@@ -156,8 +156,8 @@ function NovaPendenciaModal({
   const [erro, setErro] = useState<string | null>(null);
 
   const clientesQ = useQuery({
-    queryKey: ['clientes_para_selecao'],
-    queryFn: listarClientesParaSelecao,
+    queryKey: ['clientes_para_selecao', 'com_reuniao'],
+    queryFn: () => listarClientesParaSelecao({ apenasComReuniao: true }),
     enabled: visible,
   });
 

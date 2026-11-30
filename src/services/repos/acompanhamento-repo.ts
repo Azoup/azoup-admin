@@ -50,9 +50,14 @@ export async function carregarAcompanhamentoClientes(): Promise<{
   porColuna: AcompanhamentoAgrupado;
 }> {
   const res = await obterAcompanhamentoViaFunction();
-  const baseRows = (res.clientes ?? []).filter(
-    (row) => isClienteNoAcompanhamento(row) && !isContaInternaOculta(row),
-  );
+  const baseRows = (res.clientes ?? []).filter((row) => {
+    if (!isClienteNoAcompanhamento(row) || isContaInternaOculta(row)) return false;
+    // Edge já filtra tem_reuniao; se a coluna ainda não existir, a lista vem sem o campo e mantém legado.
+    if ('tem_reuniao' in row && (row as { tem_reuniao?: boolean | null }).tem_reuniao !== true) {
+      return false;
+    }
+    return true;
+  });
   const ids = baseRows.map((r) => r.id);
 
   let kanban = new Map<string, AdminAcompanhamentoKanbanRow>();

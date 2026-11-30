@@ -3,6 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
 import { FormInput } from '@/components/ui/FormInput';
 import { BackLink } from '@/components/ui/BackLink';
@@ -31,6 +32,20 @@ import {
 } from '@/src/services/repos/congelamento-repo';
 import { carregarAcompanhamentoClientes } from '@/src/services/repos/acompanhamento-repo';
 import { buscarEnvioDigisac } from '@/src/services/repos/digisac-boas-vindas-repo';
+import {
+  baixarUmaReuniao,
+  atualizarTemReuniaoCliente,
+  confirmarPagamentoReuniao,
+  criarCobrancaImplantacao,
+  criarCobrancaReuniaoAvulsa,
+  listarHistoricoCreditosReuniao,
+  rotuloSaldoReunioes,
+} from '@/src/services/repos/implantacao-reunioes-repo';
+import {
+  PRECO_IMPLANTACAO_DEFAULT,
+  PRECO_REUNIAO_AVULSA_DEFAULT,
+  REUNIOES_POR_IMPLANTACAO_DEFAULT,
+} from '@/src/constants/implantacao-reunioes';
 import {
   gerarCobrancaPdfViaFunction,
   obterAssinaturaStripe,
@@ -129,6 +144,12 @@ export default function ClientDetailScreen() {
     enabled: Boolean(id),
   });
 
+  const creditosReuniaoQ = useQuery({
+    queryKey: ['admin_cliente_reuniao_creditos', id],
+    queryFn: () => listarHistoricoCreditosReuniao(id),
+    enabled: Boolean(id),
+  });
+
   const clienteAsaas = isClienteAsaas(data);
   const assinaturaAvulso = isAssinaturaAvulso(data?.assinatura);
 
@@ -167,6 +188,9 @@ export default function ClientDetailScreen() {
   const [cobrancaPdf, setCobrancaPdf] = useState<GerarCobrancaPdfResponse['cobranca'] | null>(null);
   const [cobrancaPdfErro, setCobrancaPdfErro] = useState<string | null>(null);
   const [copiaHint, setCopiaHint] = useState<string | null>(null);
+  const [reuniaoMsg, setReuniaoMsg] = useState<string | null>(null);
+  const [reuniaoErro, setReuniaoErro] = useState<string | null>(null);
+  const [cobrancaReuniaoUrl, setCobrancaReuniaoUrl] = useState<string | null>(null);
   const [mensagemAberta, setMensagemAberta] = useState(false);
 
   useEffect(() => {
@@ -239,6 +263,114 @@ export default function ClientDetailScreen() {
       await qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
     },
     onError: (e) => setCongelarErro(e instanceof Error ? e.message : 'Erro ao descongelar'),
+  });
+
+  const temReuniaoMutation = useMutation({
+    mutationFn: async (tem: boolean) => {
+      if (!id) throw new Error('Cliente inválido');
+      return atualizarTemReuniaoCliente({
+        clienteId: id,
+        temReuniao: tem,
+        adminEmail: adminProfile?.email ?? null,
+      });
+    },
+    onSuccess: async (cliente, tem) => {
+      setReuniaoErro(null);
+      setReuniaoMsg(tem ? 'Cliente liberado para Acompanhamento / Pendências / Agendamentos.' : 'Cliente removido dessas telas.');
+      await registrarAuditoria(
+        { id: adminProfile?.id, email: adminProfile?.email },
+        {
+          acao: 'CLIENTE_TEM_REUNIAO_UPDATE',
+          entidade: 'clientes_azoup',
+          entidade_id: id,
+          valores_anteriores: { tem_reuniao: data?.tem_reuniao ?? null },
+          valores_novos: { tem_reuniao: cliente.tem_reuniao },
+        },
+      );
+      await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
+      await qc.invalidateQueries({ queryKey: ['acompanhamento_clientes'] });
+    },
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao atualizar'),
+  });
+
+  const baixarReuniaoMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Cliente inválido');
+      return baixarUmaReuniao({ clienteId: id, adminEmail: adminProfile?.email ?? null });
+    },
+    onSuccess: async () => {
+      setReuniaoErro(null);
+      setReuniaoMsg('1 reunião baixada do saldo.');
+      await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+    },
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao baixar crédito'),
+  });
+
+  const cobrancaImplantacaoMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Cliente inválido');
+      return criarCobrancaImplantacao({ clienteId: id, adminEmail: adminProfile?.email ?? null });
+    },
+    onSuccess: async (res) => {
+      setReuniaoErro(null);
+      const url = `${res.bank_slip_url ?? res.invoice_url ?? ''}`.trim() || null;
+      setCobrancaReuniaoUrl(url);
+      setReuniaoMsg(
+        url
+          ? `Cobrança de implantação (${formatBRLFromReais(res.value)}) gerada. Abra o boleto/link abaixo.`
+          : `Cobrança de implantação gerada (${res.payment_id}). Status: ${res.status}.`,
+      );
+      await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+    },
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar cobrança'),
+  });
+
+  const cobrancaAvulsaMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Cliente inválido');
+      return criarCobrancaReuniaoAvulsa({ clienteId: id, adminEmail: adminProfile?.email ?? null });
+    },
+    onSuccess: async (res) => {
+      setReuniaoErro(null);
+      const url = `${res.bank_slip_url ?? res.invoice_url ?? ''}`.trim() || null;
+      setCobrancaReuniaoUrl(url);
+      setReuniaoMsg(
+        url
+          ? `Cobrança de reunião avulsa (${formatBRLFromReais(res.value)}) gerada.`
+          : `Cobrança avulsa gerada (${res.payment_id}). Status: ${res.status}.`,
+      );
+      await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+    },
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar cobrança'),
+  });
+
+  const confirmarPagamentoMutation = useMutation({
+    mutationFn: async (tipo: 'implantacao' | 'avulsa') => {
+      if (!id || !data) throw new Error('Cliente inválido');
+      const paymentId =
+        tipo === 'implantacao'
+          ? `${data.implantacao_asaas_payment_id ?? ''}`.trim()
+          : `${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim();
+      if (!paymentId) throw new Error('Não há payment_id Asaas pendente neste cliente.');
+      return confirmarPagamentoReuniao({
+        clienteId: id,
+        paymentId,
+        tipo,
+        adminEmail: adminProfile?.email ?? null,
+      });
+    },
+    onSuccess: async () => {
+      setReuniaoErro(null);
+      setReuniaoMsg('Pagamento confirmado e crédito liberado.');
+      await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+      await qc.invalidateQueries({ queryKey: ['acompanhamento_clientes'] });
+    },
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao confirmar pagamento'),
   });
 
   const saveMutation = useMutation({
@@ -570,6 +702,96 @@ export default function ClientDetailScreen() {
           label="Notas fiscais geradas"
           value={metricas?.notas_fiscais_emitidas != null ? String(metricas.notas_fiscais_emitidas) : '—'}
         />
+      </ScreenCard>
+
+      <ScreenCard>
+        <SectionTitle>Implantação / reuniões</SectionTitle>
+        <Text style={{ color: theme.textMuted, fontSize: 13, marginBottom: 8 }}>
+          Valor único (não entra no mensal): implantação {formatBRLFromReais(PRECO_IMPLANTACAO_DEFAULT)} (
+          {REUNIOES_POR_IMPLANTACAO_DEFAULT} reuniões) · avulsa {formatBRLFromReais(PRECO_REUNIAO_AVULSA_DEFAULT)}.
+          Só quem tem reunião aparece em Acompanhamento, Pendências e Agendamentos.
+        </Text>
+        {canEditLimits ? (
+          <FormCheckbox
+            label="Tem reunião (aparece nas outras telas)"
+            checked={data.tem_reuniao === true}
+            onCheckedChange={(checked) => temReuniaoMutation.mutate(checked)}
+            disabled={temReuniaoMutation.isPending}
+          />
+        ) : (
+          <Meta label="Tem reunião" value={data.tem_reuniao === true ? 'Sim' : 'Não'} />
+        )}
+        <Meta label="Implantação contratada" value={data.implantacao_contratada === true ? 'Sim' : 'Não'} />
+        <Meta label="Saldo de reuniões" value={rotuloSaldoReunioes(data)} />
+        {`${data.implantacao_asaas_payment_id ?? ''}`.trim() ? (
+          <Meta label="Payment implantação" value={`${data.implantacao_asaas_payment_id}`} />
+        ) : null}
+        {`${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim() ? (
+          <Meta label="Payment avulsa" value={`${data.reuniao_avulsa_asaas_payment_id}`} />
+        ) : null}
+        {canEditLimits ? (
+          <View style={{ gap: 8, marginTop: 8 }}>
+            {!data.implantacao_contratada ? (
+              <PrimaryButton
+                label={
+                  cobrancaImplantacaoMutation.isPending
+                    ? 'Gerando…'
+                    : `Gerar cobrança implantação (${formatBRLFromReais(PRECO_IMPLANTACAO_DEFAULT)})`
+                }
+                loading={cobrancaImplantacaoMutation.isPending}
+                onPress={() => cobrancaImplantacaoMutation.mutate()}
+              />
+            ) : null}
+            <SecondaryButton
+              label={
+                cobrancaAvulsaMutation.isPending
+                  ? 'Gerando…'
+                  : `Gerar reunião avulsa (${formatBRLFromReais(PRECO_REUNIAO_AVULSA_DEFAULT)})`
+              }
+              loading={cobrancaAvulsaMutation.isPending}
+              onPress={() => cobrancaAvulsaMutation.mutate()}
+            />
+            {!data.reunioes_ilimitadas ? (
+              <SecondaryButton
+                label={baixarReuniaoMutation.isPending ? 'Baixando…' : 'Baixar 1 reunião do saldo'}
+                loading={baixarReuniaoMutation.isPending}
+                onPress={() => baixarReuniaoMutation.mutate()}
+              />
+            ) : null}
+            {`${data.implantacao_asaas_payment_id ?? ''}`.trim() && !data.implantacao_contratada ? (
+              <SecondaryButton
+                label={confirmarPagamentoMutation.isPending ? 'Confirmando…' : 'Confirmar pagamento implantação'}
+                loading={confirmarPagamentoMutation.isPending}
+                onPress={() => confirmarPagamentoMutation.mutate('implantacao')}
+              />
+            ) : null}
+            {`${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim() ? (
+              <SecondaryButton
+                label={confirmarPagamentoMutation.isPending ? 'Confirmando…' : 'Confirmar pagamento avulsa'}
+                loading={confirmarPagamentoMutation.isPending}
+                onPress={() => confirmarPagamentoMutation.mutate('avulsa')}
+              />
+            ) : null}
+          </View>
+        ) : null}
+        {cobrancaReuniaoUrl ? (
+          <Pressable onPress={() => void Linking.openURL(cobrancaReuniaoUrl)} style={{ marginTop: 8 }}>
+            <Text style={{ color: theme.cadastroAction, fontWeight: '700' }}>Abrir boleto / link Asaas</Text>
+          </Pressable>
+        ) : null}
+        {reuniaoMsg ? <Text style={{ color: theme.cadastroAction, marginTop: 6 }}>{reuniaoMsg}</Text> : null}
+        {reuniaoErro ? <Text style={{ color: theme.error, marginTop: 6 }}>{reuniaoErro}</Text> : null}
+        {(creditosReuniaoQ.data?.length ?? 0) > 0 ? (
+          <View style={{ gap: 4, marginTop: 10 }}>
+            <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 13 }}>Histórico de créditos</Text>
+            {(creditosReuniaoQ.data ?? []).slice(0, 8).map((item) => (
+              <Text key={item.id} style={{ color: theme.textMuted, fontSize: 12 }}>
+                {formatDateTimeBR(item.created_at)} · {item.delta > 0 ? `+${item.delta}` : item.delta} · {item.motivo}
+                {item.admin_email ? ` · ${item.admin_email}` : ''}
+              </Text>
+            ))}
+          </View>
+        ) : null}
       </ScreenCard>
 
       <ScreenCard>

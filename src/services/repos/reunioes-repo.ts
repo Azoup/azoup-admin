@@ -186,7 +186,21 @@ export async function listarReunioes(): Promise<ReuniaoClienteRow[]> {
   );
 
   if (error) throw new Error(error.message);
-  return ((data ?? []) as unknown as ReuniaoClienteRow[]).filter((row) => row.pendencia?.trim());
+  const comPendencia = ((data ?? []) as unknown as ReuniaoClienteRow[]).filter((row) => row.pendencia?.trim());
+
+  // Só pendências de clientes com reunião liberada (acompanhamento).
+  const ids = [...new Set(comPendencia.map((r) => r.cliente_id).filter(Boolean))];
+  if (!ids.length) return comPendencia;
+  const elegiveis = new Set<string>();
+  const CHUNK = 200;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const eleg = await supabase.from('clientes_azoup').select('id').in('id', chunk).eq('tem_reuniao', true);
+    if (eleg.error && /tem_reuniao/i.test(eleg.error.message)) return comPendencia;
+    if (eleg.error) throw new Error(eleg.error.message);
+    for (const row of eleg.data ?? []) elegiveis.add(`${(row as { id?: string }).id ?? ''}`);
+  }
+  return comPendencia.filter((row) => elegiveis.has(row.cliente_id));
 }
 
 export type ResumoReunioesCliente = {

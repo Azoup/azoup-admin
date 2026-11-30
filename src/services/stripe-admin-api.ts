@@ -353,6 +353,64 @@ export async function atualizarPromocaoPlanosViaFunction(payload: UpdatePromocao
   return invoke<{ settings: Record<string, unknown> }>('update_promocao_planos', payload);
 }
 
+export async function definirTemReuniaoViaFunction(payload: {
+  cliente_id: string;
+  tem_reuniao: boolean;
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{ cliente: Record<string, unknown> }>('definir_tem_reuniao', payload);
+}
+
+export async function baixarCreditoReuniaoViaFunction(payload: {
+  cliente_id: string;
+  updated_by_admin?: string | null;
+  observacao?: string | null;
+}) {
+  return invoke<{ cliente: Record<string, unknown> }>('baixar_credito_reuniao', payload);
+}
+
+export async function criarCobrancaImplantacaoViaFunction(payload: {
+  cliente_id: string;
+  billing_type?: 'BOLETO' | 'PIX' | 'CREDIT_CARD';
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{
+    payment_id: string;
+    status: string;
+    invoice_url?: string | null;
+    bank_slip_url?: string | null;
+    value: number;
+    cliente: Record<string, unknown>;
+  }>('criar_cobranca_implantacao', payload);
+}
+
+export async function criarCobrancaReuniaoAvulsaViaFunction(payload: {
+  cliente_id: string;
+  billing_type?: 'BOLETO' | 'PIX' | 'CREDIT_CARD';
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{
+    payment_id: string;
+    status: string;
+    invoice_url?: string | null;
+    bank_slip_url?: string | null;
+    value: number;
+    cliente: Record<string, unknown>;
+  }>('criar_cobranca_reuniao_avulsa', payload);
+}
+
+export async function confirmarPagamentoReuniaoViaFunction(payload: {
+  cliente_id: string;
+  payment_id: string;
+  tipo: 'implantacao' | 'avulsa';
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{ cliente: Record<string, unknown>; liberado: boolean }>(
+    'confirmar_pagamento_reuniao',
+    payload,
+  );
+}
+
 export type UpsertCfopPadraoPayload = {
   codigo: string;
   descricao: string;

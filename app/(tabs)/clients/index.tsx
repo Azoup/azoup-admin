@@ -32,11 +32,14 @@ import {
   rotuloStatusAssinatura,
 } from '@/src/utils/assinatura-status';
 import {
+  isAssinaturaAvulso,
   rotuloCicloCobranca,
   rotuloCupomAssinatura,
+  rotuloPacoteAssinatura,
   rotuloPromocaoResumo,
   rotuloProvedor,
 } from '@/src/utils/assinatura-asaas';
+import { rotuloSaldoReunioes } from '@/src/services/repos/implantacao-reunioes-repo';
 import { resolveClienteWhatsAppUrl } from '@/src/utils/whatsapp';
 import { clientePrecisaChamar } from '@/src/services/repos/congelamento-repo';
 
@@ -186,6 +189,23 @@ export default function ClientsListScreen() {
                             {provedor}
                           </Text>
                         ) : null}
+                        {item.tem_reuniao === true ? (
+                          <Text
+                            style={{
+                              color: theme.success,
+                              fontWeight: '800',
+                              fontSize: 11,
+                              borderWidth: 1,
+                              borderColor: theme.success,
+                              borderRadius: 6,
+                              paddingHorizontal: 6,
+                              paddingVertical: 2,
+                              overflow: 'hidden',
+                            }}
+                          >
+                            Reunião
+                          </Text>
+                        ) : null}
                       </View>
                       <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                         Matriz: {item.empresa_matriz_nome ?? '—'}
@@ -209,6 +229,15 @@ export default function ClientsListScreen() {
                       </Text>
                       <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                         Cupom: {rotuloCupomAssinatura(item.cupom)} · Promoção: {rotuloPromocaoResumo(item.assinatura)}
+                      </Text>
+                      {isAssinaturaAvulso(item.assinatura) ? (
+                        <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
+                          Contratado: {rotuloPacoteAssinatura(item.assinatura)}
+                        </Text>
+                      ) : null}
+                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                        Reuniões: {rotuloSaldoReunioes(item)}
+                        {item.implantacao_contratada === true ? ' · Implantação ok' : ''}
                       </Text>
                       {servicos.length ? (
                         <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
