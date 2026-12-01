@@ -115,11 +115,18 @@ export type QuadroConfec = {
 };
 
 function erroTabela(message: string): Error {
+  if (/more than one relationship|PGRST201/i.test(message)) {
+    return new Error(
+      `Relação ambígua no Kanban Confec (multi-clientes). Atualize o app ou rode migration_confec_kanban_card_clientes.sql. Detalhe: ${message}`,
+    );
+  }
   if (/confec_kanban_card_clientes|card_clientes/i.test(message)) {
     return new Error('Execute supabase/sql/migration_confec_kanban_card_clientes.sql no Supabase.');
   }
   if (/confec_kanban|kanban_card_checklist|schema cache|does not exist/i.test(message)) {
-    return new Error('Execute supabase/sql/admin_confec_kanban.sql e admin_confec_notas_atualizacao.sql no Supabase.');
+    return new Error(
+      `Execute supabase/sql/admin_confec_kanban.sql e admin_confec_notas_atualizacao.sql no Supabase. Detalhe: ${message}`,
+    );
   }
   return new Error(message);
 }
@@ -212,7 +219,7 @@ export async function carregarQuadroConfec(): Promise<QuadroConfec> {
       supabase
         .from('confec_kanban_cards')
         .select(
-          'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup(nome)',
+          'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup!confec_kanban_cards_cliente_id_fkey(nome)',
         )
         .order('position'),
       supabase.from('confec_kanban_labels').select('id,name,color').order('name'),
