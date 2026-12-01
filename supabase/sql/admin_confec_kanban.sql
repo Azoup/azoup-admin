@@ -48,6 +48,17 @@ create table if not exists public.confec_kanban_card_labels (
   primary key (card_id, label_id)
 );
 
+create table if not exists public.confec_kanban_card_clientes (
+  card_id uuid not null references public.confec_kanban_cards(id) on delete cascade,
+  cliente_id uuid not null references public.clientes_azoup(id) on delete cascade,
+  position integer not null default 0,
+  created_at timestamptz not null default now(),
+  primary key (card_id, cliente_id)
+);
+
+create index if not exists idx_confec_kanban_card_clientes_cliente
+  on public.confec_kanban_card_clientes (cliente_id);
+
 create table if not exists public.confec_kanban_card_images (
   id uuid primary key default gen_random_uuid(),
   card_id uuid not null references public.confec_kanban_cards(id) on delete cascade,
@@ -125,6 +136,7 @@ alter table public.confec_kanban_columns enable row level security;
 alter table public.confec_kanban_cards enable row level security;
 alter table public.confec_kanban_labels enable row level security;
 alter table public.confec_kanban_card_labels enable row level security;
+alter table public.confec_kanban_card_clientes enable row level security;
 alter table public.confec_kanban_card_images enable row level security;
 alter table public.confec_kanban_card_files enable row level security;
 alter table public.confec_kanban_card_comments enable row level security;
@@ -134,6 +146,7 @@ grant select, insert, update, delete on table public.confec_kanban_columns to au
 grant select, insert, update, delete on table public.confec_kanban_cards to authenticated;
 grant select, insert, update, delete on table public.confec_kanban_labels to authenticated;
 grant select, insert, update, delete on table public.confec_kanban_card_labels to authenticated;
+grant select, insert, update, delete on table public.confec_kanban_card_clientes to authenticated;
 grant select, insert, update, delete on table public.confec_kanban_card_images to authenticated;
 grant select, insert, update, delete on table public.confec_kanban_card_files to authenticated;
 grant select, insert, update, delete on table public.confec_kanban_card_comments to authenticated;
@@ -149,6 +162,7 @@ begin
     'confec_kanban_cards',
     'confec_kanban_labels',
     'confec_kanban_card_labels',
+    'confec_kanban_card_clientes',
     'confec_kanban_card_images',
     'confec_kanban_card_files',
     'confec_kanban_card_comments',
@@ -188,6 +202,10 @@ using (public.painel_admin_pode_excluir());
 
 create policy painel_confec_kanban_card_labels_delete
 on public.confec_kanban_card_labels for delete to authenticated
+using (public.painel_admin_ativo());
+
+create policy painel_confec_kanban_card_clientes_delete
+on public.confec_kanban_card_clientes for delete to authenticated
 using (public.painel_admin_ativo());
 
 create policy painel_confec_kanban_card_images_delete
@@ -280,6 +298,7 @@ begin
     'confec_kanban_cards',
     'confec_kanban_labels',
     'confec_kanban_card_labels',
+    'confec_kanban_card_clientes',
     'confec_kanban_card_images',
     'confec_kanban_card_files',
     'confec_kanban_card_comments',

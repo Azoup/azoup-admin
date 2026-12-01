@@ -13,9 +13,11 @@ type Props = {
   selecionados: ClienteAzoupRow[];
   onChange: (clientes: ClienteAzoupRow[]) => void;
   loading?: boolean;
+  /** Texto quando nenhum cliente está marcado (padrão: filtro “Todos”). */
+  emptyLabel?: string;
 };
 
-export function ClienteMultiSelect({ clientes, selecionados, onChange, loading }: Props) {
+export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, emptyLabel }: Props) {
   const { theme } = useTheme();
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState('');
@@ -33,7 +35,7 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading }
 
   const rotulo =
     selecionados.length === 0
-      ? 'Todos os clientes'
+      ? emptyLabel ?? 'Todos os clientes'
       : selecionados.length === 1
         ? rotuloCliente(selecionados[0])
         : `${selecionados.length} clientes selecionados`;

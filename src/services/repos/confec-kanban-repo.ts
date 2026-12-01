@@ -66,18 +66,28 @@ export type ConfecChecklist = {
   position: number;
 };
 
+export type ConfecCardCliente = {
+  id: string;
+  nome: string | null;
+  empresa: string | null;
+  empresa_razao: string | null;
+};
+
 export type ConfecCard = {
   id: string;
   ticket_number: number;
   title: string;
   description: string;
   dev_notes: string;
+  /** Cliente principal (pendência / compatibilidade). */
   cliente_id: string | null;
   cliente_nome: string | null;
   /** Nome fantasia (ou razão) da empresa do cliente, para exibir e buscar. */
   cliente_empresa: string | null;
   /** Razão social — entra na busca mesmo quando o card mostra a fantasia. */
   cliente_empresa_razao: string | null;
+  /** Todos os clientes vinculados ao ticket (principal primeiro). */
+  clientes: ConfecCardCliente[];
   analista_email: string | null;
   desenvolvedor_email: string | null;
   created_by_email: string | null;
@@ -105,10 +115,25 @@ export type QuadroConfec = {
 };
 
 function erroTabela(message: string): Error {
+  if (/confec_kanban_card_clientes/i.test(message)) {
+    return new Error('Execute supabase/sql/migration_confec_kanban_card_clientes.sql no Supabase.');
+  }
   if (/confec_kanban|kanban_card_checklist|schema cache|does not exist/i.test(message)) {
     return new Error('Execute supabase/sql/admin_confec_kanban.sql e admin_confec_notas_atualizacao.sql no Supabase.');
   }
   return new Error(message);
+}
+
+function idsClientesUnicos(ids: Array<string | null | undefined>): string[] {
+  const vistos = new Set<string>();
+  const lista: string[] = [];
+  for (const raw of ids) {
+    const id = `${raw ?? ''}`.trim();
+    if (!id || vistos.has(id)) continue;
+    vistos.add(id);
+    lista.push(id);
+  }
+  return lista;
 }
 
 export function validarPublicacaoNota(params: { secao?: string | null; tela?: string | null }): void {
@@ -174,40 +199,60 @@ export async function listarAdminsAtivos(): Promise<string[]> {
 }
 
 export async function carregarQuadroConfec(): Promise<QuadroConfec> {
-  const [colunasRes, cardsRes, etiquetasRes, vinculosRes, imagensRes, arquivosRes, comentariosRes, checklistRes] =
-    await Promise.all([
-      supabase.from('confec_kanban_columns').select('id,title,slug,color,position').order('position'),
-      supabase
-        .from('confec_kanban_cards')
-        .select(
-          'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup(nome)',
-        )
-        .order('position'),
-      supabase.from('confec_kanban_labels').select('id,name,color').order('name'),
-      supabase.from('confec_kanban_card_labels').select('card_id,label_id'),
-      supabase
-        .from('confec_kanban_card_images')
-        .select('id,card_id,storage_path,nome,created_by_email,created_at')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('confec_kanban_card_files')
-        .select('id,card_id,storage_path,nome,tamanho,mime,created_by_email,created_at')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('confec_kanban_card_comments')
-        .select('id,card_id,texto,author_email,created_at')
-        .order('created_at'),
-      supabase
-        .from('kanban_card_checklist')
-        .select('id,card_id,texto,feito,position')
-        .eq('card_type', 'confec')
-        .order('position'),
-    ]);
+  const [
+    colunasRes,
+    cardsRes,
+    etiquetasRes,
+    vinculosRes,
+    clientesCardRes,
+    imagensRes,
+    arquivosRes,
+    comentariosRes,
+    checklistRes,
+  ] = await Promise.all([
+    supabase.from('confec_kanban_columns').select('id,title,slug,color,position').order('position'),
+    supabase
+      .from('confec_kanban_cards')
+      .select(
+        'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup(nome)',
+      )
+      .order('position'),
+    supabase.from('confec_kanban_labels').select('id,name,color').order('name'),
+    supabase.from('confec_kanban_card_labels').select('card_id,label_id'),
+    supabase
+      .from('confec_kanban_card_clientes')
+      .select('card_id,cliente_id,position')
+      .order('position'),
+    supabase
+      .from('confec_kanban_card_images')
+      .select('id,card_id,storage_path,nome,created_by_email,created_at')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('confec_kanban_card_files')
+      .select('id,card_id,storage_path,nome,tamanho,mime,created_by_email,created_at')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('confec_kanban_card_comments')
+      .select('id,card_id,texto,author_email,created_at')
+      .order('created_at'),
+    supabase
+      .from('kanban_card_checklist')
+      .select('id,card_id,texto,feito,position')
+      .eq('card_type', 'confec')
+      .order('position'),
+  ]);
 
   const primeiroErro = [colunasRes, cardsRes, etiquetasRes, vinculosRes, imagensRes, arquivosRes, comentariosRes, checklistRes].find(
     (res) => res.error,
   );
   if (primeiroErro?.error) throw erroTabela(primeiroErro.error.message);
+
+  if (
+    clientesCardRes.error &&
+    !/confec_kanban_card_clientes|schema cache|does not exist/i.test(clientesCardRes.error.message)
+  ) {
+    throw erroTabela(clientesCardRes.error.message);
+  }
 
   const etiquetas = (etiquetasRes.data ?? []) as ConfecEtiqueta[];
   const etiquetaPorId = new Map(etiquetas.map((item) => [item.id, item]));
@@ -218,6 +263,20 @@ export async function carregarQuadroConfec(): Promise<QuadroConfec> {
     const lista = etiquetasPorCard.get(row.card_id) ?? [];
     lista.push(etiqueta);
     etiquetasPorCard.set(row.card_id, lista);
+  }
+
+  const clientesIdsPorCard = new Map<string, string[]>();
+  for (const row of (clientesCardRes.error ? [] : (clientesCardRes.data ?? [])) as {
+    card_id: string;
+    cliente_id: string;
+    position?: number | null;
+  }[]) {
+    const cardId = `${row.card_id ?? ''}`.trim();
+    const clienteId = `${row.cliente_id ?? ''}`.trim();
+    if (!cardId || !clienteId) continue;
+    const lista = clientesIdsPorCard.get(cardId) ?? [];
+    lista.push(clienteId);
+    clientesIdsPorCard.set(cardId, lista);
   }
 
   const imagensPorCard = new Map<string, ConfecAnexo[]>();
@@ -245,70 +304,115 @@ export async function carregarQuadroConfec(): Promise<QuadroConfec> {
     checklistPorCard.set(row.card_id, lista);
   }
 
-  const cardsBase = ((cardsRes.data ?? []) as Array<ConfecCard & { cliente?: { nome?: string | null } | { nome?: string | null }[] | null }>).map(
-    (row) => {
-      const cliente = Array.isArray(row.cliente) ? row.cliente[0] : row.cliente;
-      const secao = `${row.secao ?? ''}`.trim();
-      return {
-        ...row,
-        description: row.description ?? '',
-        dev_notes: row.dev_notes ?? '',
-        cliente_nome: `${cliente?.nome ?? ''}`.trim() || null,
-        cliente_empresa: null as string | null,
-        cliente_empresa_razao: null as string | null,
-        secao: ehSecaoConfec(secao) ? secao : null,
-        tela: `${row.tela ?? ''}`.trim() || null,
-        tela_nova: Boolean(row.tela_nova),
-        nota_linha: `${row.nota_linha ?? ''}`.trim() || null,
-        nota_detalhe: `${row.nota_detalhe ?? ''}`.trim() || null,
-        nota_gerada_em: row.nota_gerada_em ?? null,
-        etiquetas: etiquetasPorCard.get(row.id) ?? [],
-        imagens: imagensPorCard.get(row.id) ?? [],
-        arquivos: arquivosPorCard.get(row.id) ?? [],
-        comentarios: comentariosPorCard.get(row.id) ?? [],
-        checklist: checklistPorCard.get(row.id) ?? [],
-      };
-    },
-  );
+  const cardsBase = ((cardsRes.data ?? []) as Array<
+    ConfecCard & { cliente?: { nome?: string | null } | { nome?: string | null }[] | null }
+  >).map((row) => {
+    const cliente = Array.isArray(row.cliente) ? row.cliente[0] : row.cliente;
+    const secao = `${row.secao ?? ''}`.trim();
+    const clientesIds = idsClientesUnicos([
+      row.cliente_id,
+      ...(clientesIdsPorCard.get(row.id) ?? []),
+    ]);
+    return {
+      ...row,
+      description: row.description ?? '',
+      dev_notes: row.dev_notes ?? '',
+      cliente_nome: `${cliente?.nome ?? ''}`.trim() || null,
+      cliente_empresa: null as string | null,
+      cliente_empresa_razao: null as string | null,
+      clientes: clientesIds.map((id) => ({
+        id,
+        nome: id === `${row.cliente_id ?? ''}`.trim() ? `${cliente?.nome ?? ''}`.trim() || null : null,
+        empresa: null as string | null,
+        empresa_razao: null as string | null,
+      })),
+      secao: ehSecaoConfec(secao) ? secao : null,
+      tela: `${row.tela ?? ''}`.trim() || null,
+      tela_nova: Boolean(row.tela_nova),
+      nota_linha: `${row.nota_linha ?? ''}`.trim() || null,
+      nota_detalhe: `${row.nota_detalhe ?? ''}`.trim() || null,
+      nota_gerada_em: row.nota_gerada_em ?? null,
+      etiquetas: etiquetasPorCard.get(row.id) ?? [],
+      imagens: imagensPorCard.get(row.id) ?? [],
+      arquivos: arquivosPorCard.get(row.id) ?? [],
+      comentarios: comentariosPorCard.get(row.id) ?? [],
+      checklist: checklistPorCard.get(row.id) ?? [],
+    };
+  });
 
-  const clienteIds = [...new Set(cardsBase.map((card) => `${card.cliente_id ?? ''}`.trim()).filter(Boolean))];
+  const clienteIds = [
+    ...new Set(
+      cardsBase.flatMap((card) => [
+        `${card.cliente_id ?? ''}`.trim(),
+        ...card.clientes.map((c) => c.id),
+      ]).filter(Boolean),
+    ),
+  ];
+  const nomePorCliente = new Map<string, string>();
   const empresaPorCliente = new Map<string, { nome: string; razao: string; matriz: boolean }>();
   const CHUNK = 200;
   for (let i = 0; i < clienteIds.length; i += CHUNK) {
     const chunk = clienteIds.slice(i, i + CHUNK);
-    const { data: empresas, error: empresasErro } = await supabase
-      .from('empresas')
-      .select('cliente_id,razao_social,nome_fantasia,empresa_matriz')
-      .in('cliente_id', chunk);
+    const [{ data: nomes, error: nomesErro }, { data: empresas, error: empresasErro }] = await Promise.all([
+      supabase.from('clientes_azoup').select('id,nome').in('id', chunk),
+      supabase.from('empresas').select('cliente_id,razao_social,nome_fantasia,empresa_matriz').in('cliente_id', chunk),
+    ]);
+    if (nomesErro && !/clientes_azoup|schema cache|does not exist/i.test(nomesErro.message)) {
+      throw erroTabela(nomesErro.message);
+    }
+    for (const row of (nomes ?? []) as { id?: string; nome?: string | null }[]) {
+      const id = `${row.id ?? ''}`.trim();
+      const nome = `${row.nome ?? ''}`.trim();
+      if (id && nome) nomePorCliente.set(id, nome);
+    }
     if (empresasErro) {
       if (!/empresas|schema cache|does not exist/i.test(empresasErro.message)) throw erroTabela(empresasErro.message);
-      break;
-    }
-    for (const row of (empresas ?? []) as {
-      cliente_id?: string;
-      razao_social?: string | null;
-      nome_fantasia?: string | null;
-      empresa_matriz?: boolean | null;
-    }[]) {
-      const clienteId = `${row.cliente_id ?? ''}`.trim();
-      const fantasia = `${row.nome_fantasia ?? ''}`.trim();
-      const razao = `${row.razao_social ?? ''}`.trim();
-      const nome = fantasia || razao;
-      if (!clienteId || !nome) continue;
-      const atual = empresaPorCliente.get(clienteId);
-      const matriz = Boolean(row.empresa_matriz);
-      if (!atual || (matriz && !atual.matriz)) {
-        empresaPorCliente.set(clienteId, { nome, razao, matriz });
+    } else {
+      for (const row of (empresas ?? []) as {
+        cliente_id?: string;
+        razao_social?: string | null;
+        nome_fantasia?: string | null;
+        empresa_matriz?: boolean | null;
+      }[]) {
+        const clienteId = `${row.cliente_id ?? ''}`.trim();
+        const fantasia = `${row.nome_fantasia ?? ''}`.trim();
+        const razao = `${row.razao_social ?? ''}`.trim();
+        const nome = fantasia || razao;
+        if (!clienteId || !nome) continue;
+        const atual = empresaPorCliente.get(clienteId);
+        const matriz = Boolean(row.empresa_matriz);
+        if (!atual || (matriz && !atual.matriz)) {
+          empresaPorCliente.set(clienteId, { nome, razao, matriz });
+        }
       }
     }
   }
 
   const cards = cardsBase.map((card) => {
     const empresa = card.cliente_id ? empresaPorCliente.get(card.cliente_id) : undefined;
+    const clientes: ConfecCardCliente[] = card.clientes.map((item) => {
+      const emp = empresaPorCliente.get(item.id);
+      return {
+        id: item.id,
+        nome: nomePorCliente.get(item.id) ?? item.nome,
+        empresa: emp?.nome ?? null,
+        empresa_razao: emp?.razao || null,
+      };
+    });
+    if (!clientes.length && card.cliente_id) {
+      clientes.push({
+        id: card.cliente_id,
+        nome: card.cliente_nome,
+        empresa: empresa?.nome ?? null,
+        empresa_razao: empresa?.razao || null,
+      });
+    }
     return {
       ...card,
+      cliente_nome: card.cliente_nome || (card.cliente_id ? nomePorCliente.get(card.cliente_id) ?? null : null),
       cliente_empresa: empresa?.nome ?? null,
       cliente_empresa_razao: empresa?.razao || null,
+      clientes,
     };
   });
 
@@ -340,6 +444,21 @@ async function substituirEtiquetas(cardId: string, labelIds: string[]): Promise<
   const { error } = await supabase
     .from('confec_kanban_card_labels')
     .insert(labelIds.map((labelId) => ({ card_id: cardId, label_id: labelId })) as never);
+  if (error) throw erroTabela(error.message);
+}
+
+async function substituirClientesCard(cardId: string, clienteIds: string[]): Promise<void> {
+  const ids = idsClientesUnicos(clienteIds);
+  const { error: apagar } = await supabase.from('confec_kanban_card_clientes').delete().eq('card_id', cardId);
+  if (apagar) throw erroTabela(apagar.message);
+  if (!ids.length) return;
+  const { error } = await supabase.from('confec_kanban_card_clientes').insert(
+    ids.map((clienteId, position) => ({
+      card_id: cardId,
+      cliente_id: clienteId,
+      position,
+    })) as never,
+  );
   if (error) throw erroTabela(error.message);
 }
 
@@ -394,6 +513,8 @@ export async function criarCardConfec(params: {
   description?: string;
   devNotes?: string;
   clienteId?: string | null;
+  /** Todos os clientes do ticket; o primeiro vira o principal se clienteId não vier. */
+  clienteIds?: string[] | null;
   analistaEmail?: string | null;
   desenvolvedorEmail?: string | null;
   createdByEmail: string;
@@ -404,8 +525,9 @@ export async function criarCardConfec(params: {
 }): Promise<string> {
   const title = normalizarTitulo(params.title);
   if (!title) throw new Error('Informe o título do ticket.');
-  const clienteId = `${params.clienteId ?? ''}`.trim();
-  if (!clienteId) throw new Error('Selecione o cliente do ticket.');
+  const clienteIds = idsClientesUnicos([params.clienteId, ...(params.clienteIds ?? [])]);
+  const clienteId = clienteIds[0] ?? '';
+  if (!clienteId) throw new Error('Selecione ao menos um cliente do ticket.');
   const secao = `${params.secao ?? ''}`.trim();
   const tela = `${params.tela ?? ''}`.trim();
   const { data: posicao, error: posErro } = await supabase
@@ -442,6 +564,7 @@ export async function criarCardConfec(params: {
     cliente_id?: string | null;
     created_by_email?: string | null;
   };
+  await substituirClientesCard(criado.id, clienteIds);
   if (params.labelIds?.length) await substituirEtiquetas(criado.id, params.labelIds);
   await garantirPendenciaDoCardConfec({ ...criado, cliente_id: criado.cliente_id || clienteId });
   return criado.id;
@@ -468,6 +591,7 @@ export async function atualizarCardConfec(params: {
   description?: string;
   devNotes?: string;
   clienteId?: string | null;
+  clienteIds?: string[] | null;
   analistaEmail?: string | null;
   desenvolvedorEmail?: string | null;
   secao?: string | null;
@@ -480,6 +604,9 @@ export async function atualizarCardConfec(params: {
 }): Promise<void> {
   const title = normalizarTitulo(params.title);
   if (!title) throw new Error('Informe o título do ticket.');
+  const clienteIds = idsClientesUnicos([params.clienteId, ...(params.clienteIds ?? [])]);
+  const clienteId = clienteIds[0] ?? '';
+  if (!clienteId) throw new Error('Selecione ao menos um cliente do ticket.');
   const secao = `${params.secao ?? ''}`.trim();
   const tela = `${params.tela ?? ''}`.trim();
   const destino = params.colunas.find((coluna) => coluna.slug === params.status);
@@ -497,7 +624,7 @@ export async function atualizarCardConfec(params: {
     title,
     description: params.description?.trim() || null,
     dev_notes: params.devNotes?.trim() || null,
-    cliente_id: params.clienteId || null,
+    cliente_id: clienteId,
     analista_email: params.analistaEmail?.trim() || null,
     desenvolvedor_email: params.desenvolvedorEmail?.trim() || null,
     secao: ehSecaoConfec(secao) ? secao : null,
@@ -521,6 +648,7 @@ export async function atualizarCardConfec(params: {
 
   const { error } = await supabase.from('confec_kanban_cards').update(patch as never).eq('id', params.id);
   if (error) throw erroTabela(error.message);
+  await substituirClientesCard(params.id, clienteIds);
   await substituirEtiquetas(params.id, labelIds);
   if (entrou) {
     await aposEntrarEmFinalizados({
@@ -530,25 +658,22 @@ export async function atualizarCardConfec(params: {
       telaNova: Boolean(params.telaNova),
     });
   }
-  const clienteIdAtual = `${params.clienteId ?? ''}`.trim();
-  if (clienteIdAtual) {
-    const { data: card } = await supabase
-      .from('confec_kanban_cards')
-      .select('id,ticket_number,title,cliente_id,created_by_email')
-      .eq('id', params.id)
-      .maybeSingle();
-    if (card) {
-      await garantirPendenciaDoCardConfec({
-        ...(card as {
-          id: string;
-          ticket_number?: number | null;
-          title?: string | null;
-          cliente_id?: string | null;
-          created_by_email?: string | null;
-        }),
-        cliente_id: clienteIdAtual,
-      });
-    }
+  const { data: card } = await supabase
+    .from('confec_kanban_cards')
+    .select('id,ticket_number,title,cliente_id,created_by_email')
+    .eq('id', params.id)
+    .maybeSingle();
+  if (card) {
+    await garantirPendenciaDoCardConfec({
+      ...(card as {
+        id: string;
+        ticket_number?: number | null;
+        title?: string | null;
+        cliente_id?: string | null;
+        created_by_email?: string | null;
+      }),
+      cliente_id: clienteId,
+    });
   }
   if (destinoFinal || saiu) {
     await sincronizarPendenciaDoTicketConfec({
@@ -671,16 +796,38 @@ export async function listarTicketsAbertosPorCliente(clienteId: string): Promise
     colunas.filter((c) => ehColunaConclusao(c, colunas)).map((c) => c.slug).concat(conclusaoSlug),
   );
 
+  const { data: vinculosExtra, error: vinculosErro } = await supabase
+    .from('confec_kanban_card_clientes')
+    .select('card_id')
+    .eq('cliente_id', clienteId)
+    .limit(500);
+  const cardIdsExtra =
+    vinculosErro && /confec_kanban_card_clientes|schema cache|does not exist/i.test(vinculosErro.message)
+      ? []
+      : vinculosErro
+        ? (() => {
+            throw erroTabela(vinculosErro.message);
+          })()
+        : [...new Set(((vinculosExtra ?? []) as { card_id?: string }[]).map((r) => `${r.card_id ?? ''}`.trim()).filter(Boolean))];
+
   const { data, error } = await supabase
     .from('confec_kanban_cards')
-    .select('id,ticket_number,title,secao,status,completed_at')
-    .eq('cliente_id', clienteId)
+    .select('id,ticket_number,title,secao,status,completed_at,cliente_id')
+    .or(
+      cardIdsExtra.length
+        ? `cliente_id.eq.${clienteId},id.in.(${cardIdsExtra.join(',')})`
+        : `cliente_id.eq.${clienteId}`,
+    )
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) throw erroTabela(error.message);
 
+  const vistos = new Set<string>();
   return ((data ?? []) as Array<Record<string, unknown>>)
     .filter((row) => {
+      const id = `${row.id ?? ''}`.trim();
+      if (!id || vistos.has(id)) return false;
+      vistos.add(id);
       if (`${row.completed_at ?? ''}`.trim()) return false;
       const status = `${row.status ?? ''}`.trim();
       if (slugsFinais.has(status)) return false;

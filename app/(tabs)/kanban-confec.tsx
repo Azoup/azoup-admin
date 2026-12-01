@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { ClienteSearchPicker } from '@/components/ui/ClienteSearchPicker';
+import { ClienteMultiSelect } from '@/components/ui/ClienteMultiSelect';
 import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormDateInput } from '@/components/ui/FormDateInput';
 import { FormField } from '@/components/ui/FormField';
@@ -178,7 +178,7 @@ type Rascunho = {
   title: string;
   description: string;
   devNotes: string;
-  clienteId: string | null;
+  clienteIds: string[];
   analista: string;
   desenvolvedor: string;
   secao: ConfecSecao | '';
@@ -194,7 +194,7 @@ function chaveRascunho(r: Omit<Rascunho, 'base'>): string {
     title: normalizarTitulo(r.title),
     description: r.description.trim(),
     devNotes: r.devNotes.trim(),
-    clienteId: r.clienteId,
+    clienteIds: [...r.clienteIds],
     analista: r.analista,
     desenvolvedor: r.desenvolvedor,
     secao: r.secao,
@@ -203,6 +203,18 @@ function chaveRascunho(r: Omit<Rascunho, 'base'>): string {
     status: r.status,
     labelIds: [...r.labelIds].sort(),
   });
+}
+
+function rotuloClientesCard(card: ConfecCard): string {
+  const lista = card.clientes?.length
+    ? card.clientes.map((c) => [c.empresa, c.nome].filter(Boolean).join(' · ') || c.id)
+    : card.cliente_empresa || card.cliente_nome
+      ? [[card.cliente_empresa, card.cliente_nome].filter(Boolean).join(' · ')]
+      : [];
+  if (!lista.length) return '';
+  if (lista.length === 1) return lista[0];
+  if (lista.length === 2) return `${lista[0]} · ${lista[1]}`;
+  return `${lista[0]} · +${lista.length - 1}`;
 }
 
 function cardSobPonto(x: number, y: number): string | null {
@@ -253,6 +265,7 @@ function passaFiltro(
           card.cliente_nome,
           card.cliente_empresa,
           card.cliente_empresa_razao,
+          ...(card.clientes ?? []).flatMap((c) => [c.nome, c.empresa, c.empresa_razao]),
         ]
           .filter(Boolean)
           .join(' '),
@@ -329,9 +342,9 @@ function TicketCard({
             #{numeroTicket(card.ticket_number)} {card.title}
           </Text>
         </View>
-        {card.cliente_nome || card.cliente_empresa ? (
-          <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-            {[card.cliente_empresa, card.cliente_nome].filter(Boolean).join(' · ')}
+        {rotuloClientesCard(card) ? (
+          <Text style={{ color: theme.textMuted, fontSize: 12 }} numberOfLines={2}>
+            {rotuloClientesCard(card)}
           </Text>
         ) : null}
         {card.secao || card.tela ? (
@@ -547,7 +560,11 @@ export default function KanbanConfecScreen() {
   }
 
   const detalhe = quadro?.cards.find((card) => card.id === detalheId) ?? null;
-  const clienteRascunho = (clientesQ.data ?? []).find((cliente) => cliente.id === rascunho?.clienteId) ?? null;
+  const clientesRascunho = useMemo(() => {
+    if (!rascunho?.clienteIds?.length) return [] as ClienteAzoupRow[];
+    const porId = new Map((clientesQ.data ?? []).map((c) => [c.id, c]));
+    return rascunho.clienteIds.map((id) => porId.get(id)).filter((c): c is ClienteAzoupRow => Boolean(c));
+  }, [rascunho?.clienteIds, clientesQ.data]);
   rascunhoRef.current = rascunho;
   cardIdAnexoRef.current = rascunho?.id ?? detalheId;
 
@@ -564,7 +581,7 @@ export default function KanbanConfecScreen() {
       title: '',
       description: '',
       devNotes: '',
-      clienteId: null,
+      clienteIds: [] as string[],
       analista: '',
       desenvolvedor: '',
       secao: '' as ConfecSecao | '',
@@ -578,12 +595,20 @@ export default function KanbanConfecScreen() {
   }
 
   function abrirEdicao(card: ConfecCard) {
+    const vistos = new Set<string>();
+    const clienteIds: string[] = [];
+    for (const raw of [card.cliente_id, ...(card.clientes?.map((c) => c.id) ?? [])]) {
+      const id = `${raw ?? ''}`.trim();
+      if (!id || vistos.has(id)) continue;
+      vistos.add(id);
+      clienteIds.push(id);
+    }
     const atual = {
       id: card.id,
       title: card.title,
       description: card.description,
       devNotes: card.dev_notes,
-      clienteId: card.cliente_id,
+      clienteIds,
       analista: card.analista_email ?? '',
       desenvolvedor: card.desenvolvedor_email ?? '',
       secao: (card.secao ?? '') as ConfecSecao | '',
@@ -597,8 +622,8 @@ export default function KanbanConfecScreen() {
 
   const salvar = useMutation({
     mutationFn: async (atual: Rascunho) => {
-      if (!`${atual.clienteId ?? ''}`.trim()) {
-        throw new Error('Selecione o cliente do ticket.');
+      if (!atual.clienteIds.length) {
+        throw new Error('Selecione ao menos um cliente do ticket.');
       }
       if (!atual.id) {
         return criarCardConfec({
@@ -606,7 +631,7 @@ export default function KanbanConfecScreen() {
           status: atual.status,
           description: atual.description,
           devNotes: atual.devNotes,
-          clienteId: atual.clienteId,
+          clienteIds: atual.clienteIds,
           analistaEmail: atual.analista,
           desenvolvedorEmail: atual.desenvolvedor,
           createdByEmail: email,
@@ -622,7 +647,7 @@ export default function KanbanConfecScreen() {
         title: atual.title,
         description: atual.description,
         devNotes: atual.devNotes,
-        clienteId: atual.clienteId,
+        clienteIds: atual.clienteIds,
         analistaEmail: atual.analista,
         desenvolvedorEmail: atual.desenvolvedor,
         secao: atual.secao || null,
@@ -649,7 +674,7 @@ export default function KanbanConfecScreen() {
           tela: atual.tela.trim() || null,
           analista: atual.analista || null,
           desenvolvedor: atual.desenvolvedor || null,
-          cliente: atual.clienteId,
+          clientes: atual.clienteIds,
           etiquetas: atual.labelIds.length,
         },
       );
@@ -721,8 +746,8 @@ export default function KanbanConfecScreen() {
       return null;
     }
     const title = normalizarTitulo(atual.title) || 'Novo ticket';
-    if (!`${atual.clienteId ?? ''}`.trim()) {
-      setErro('Selecione o cliente do ticket antes de anexar.');
+    if (!atual.clienteIds.length) {
+      setErro('Selecione ao menos um cliente do ticket antes de anexar.');
       return null;
     }
     const id = await criarCardConfec({
@@ -730,7 +755,7 @@ export default function KanbanConfecScreen() {
       status: atual.status,
       description: atual.description,
       devNotes: atual.devNotes,
-      clienteId: atual.clienteId,
+      clienteIds: atual.clienteIds,
       analistaEmail: atual.analista,
       desenvolvedorEmail: atual.desenvolvedor,
       createdByEmail: email,
@@ -1048,10 +1073,17 @@ export default function KanbanConfecScreen() {
                 </Text>
                 <Text style={{ color: theme.textMuted }}>
                   {colunas.find((coluna) => coluna.slug === detalhe.status)?.title ?? detalhe.status}
-                  {detalhe.cliente_empresa || detalhe.cliente_nome
-                    ? ` · ${[detalhe.cliente_empresa, detalhe.cliente_nome].filter(Boolean).join(' · ')}`
-                    : ''}
+                  {rotuloClientesCard(detalhe) ? ` · ${rotuloClientesCard(detalhe)}` : ''}
                 </Text>
+                {(detalhe.clientes?.length ?? 0) > 1 ? (
+                  <View style={{ gap: 2 }}>
+                    {detalhe.clientes.map((c) => (
+                      <Text key={c.id} style={{ color: theme.textMuted, fontSize: 13 }}>
+                        {[c.empresa, c.nome].filter(Boolean).join(' · ') || c.id}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
                 <View style={{ gap: 4 }}>
                   <Text style={{ color: theme.headerText, fontWeight: '800' }}>Observações do ticket</Text>
                   <Text style={{ color: theme.text }}>{detalhe.description || 'Sem observações do ticket.'}</Text>
@@ -1300,13 +1332,13 @@ export default function KanbanConfecScreen() {
                 <FormField label="Observações / correções (DEV)">
                   <FormInput value={rascunho.devNotes} onChangeText={(devNotes) => setRascunho({ ...rascunho, devNotes })} multiline style={styles.area} />
                 </FormField>
-                <FormField label="Cliente" required>
-                  <ClienteSearchPicker
-                    todosClientes={clientesQ.data ?? []}
-                    value={clienteRascunho}
-                    onChange={(cliente: ClienteAzoupRow | null) => setRascunho({ ...rascunho, clienteId: cliente?.id ?? null })}
+                <FormField label="Clientes" required>
+                  <ClienteMultiSelect
+                    clientes={clientesQ.data ?? []}
+                    selecionados={clientesRascunho}
+                    onChange={(lista) => setRascunho({ ...rascunho, clienteIds: lista.map((c) => c.id) })}
                     loading={clientesQ.isLoading}
-                    placeholderBusca="Buscar cliente"
+                    emptyLabel="Selecione um ou mais clientes"
                   />
                 </FormField>
                 <FormField label="Analista">
