@@ -115,13 +115,20 @@ export type QuadroConfec = {
 };
 
 function erroTabela(message: string): Error {
-  if (/confec_kanban_card_clientes/i.test(message)) {
+  if (/confec_kanban_card_clientes|card_clientes/i.test(message)) {
     return new Error('Execute supabase/sql/migration_confec_kanban_card_clientes.sql no Supabase.');
   }
   if (/confec_kanban|kanban_card_checklist|schema cache|does not exist/i.test(message)) {
     return new Error('Execute supabase/sql/admin_confec_kanban.sql e admin_confec_notas_atualizacao.sql no Supabase.');
   }
   return new Error(message);
+}
+
+/** Qualquer falha na tabela nova não pode derrubar o quadro (migration ainda não rodada). */
+function vinculosClientesIgnoraveis(message: string): boolean {
+  return /confec_kanban_card_clientes|card_clientes|schema cache|does not exist|PGRST205|42P01|permission denied|not find the table/i.test(
+    message,
+  );
 }
 
 function idsClientesUnicos(ids: Array<string | null | undefined>): string[] {
@@ -199,59 +206,60 @@ export async function listarAdminsAtivos(): Promise<string[]> {
 }
 
 export async function carregarQuadroConfec(): Promise<QuadroConfec> {
-  const [
-    colunasRes,
-    cardsRes,
-    etiquetasRes,
-    vinculosRes,
-    clientesCardRes,
-    imagensRes,
-    arquivosRes,
-    comentariosRes,
-    checklistRes,
-  ] = await Promise.all([
-    supabase.from('confec_kanban_columns').select('id,title,slug,color,position').order('position'),
-    supabase
-      .from('confec_kanban_cards')
-      .select(
-        'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup(nome)',
-      )
-      .order('position'),
-    supabase.from('confec_kanban_labels').select('id,name,color').order('name'),
-    supabase.from('confec_kanban_card_labels').select('card_id,label_id'),
-    supabase
-      .from('confec_kanban_card_clientes')
-      .select('card_id,cliente_id,position')
-      .order('position'),
-    supabase
-      .from('confec_kanban_card_images')
-      .select('id,card_id,storage_path,nome,created_by_email,created_at')
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('confec_kanban_card_files')
-      .select('id,card_id,storage_path,nome,tamanho,mime,created_by_email,created_at')
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('confec_kanban_card_comments')
-      .select('id,card_id,texto,author_email,created_at')
-      .order('created_at'),
-    supabase
-      .from('kanban_card_checklist')
-      .select('id,card_id,texto,feito,position')
-      .eq('card_type', 'confec')
-      .order('position'),
-  ]);
+  const [colunasRes, cardsRes, etiquetasRes, vinculosRes, imagensRes, arquivosRes, comentariosRes, checklistRes] =
+    await Promise.all([
+      supabase.from('confec_kanban_columns').select('id,title,slug,color,position').order('position'),
+      supabase
+        .from('confec_kanban_cards')
+        .select(
+          'id,ticket_number,title,description,dev_notes,cliente_id,analista_email,desenvolvedor_email,created_by_email,status,position,completed_at,secao,tela,tela_nova,nota_linha,nota_detalhe,nota_gerada_em,created_at,cliente:clientes_azoup(nome)',
+        )
+        .order('position'),
+      supabase.from('confec_kanban_labels').select('id,name,color').order('name'),
+      supabase.from('confec_kanban_card_labels').select('card_id,label_id'),
+      supabase
+        .from('confec_kanban_card_images')
+        .select('id,card_id,storage_path,nome,created_by_email,created_at')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('confec_kanban_card_files')
+        .select('id,card_id,storage_path,nome,tamanho,mime,created_by_email,created_at')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('confec_kanban_card_comments')
+        .select('id,card_id,texto,author_email,created_at')
+        .order('created_at'),
+      supabase
+        .from('kanban_card_checklist')
+        .select('id,card_id,texto,feito,position')
+        .eq('card_type', 'confec')
+        .order('position'),
+    ]);
 
   const primeiroErro = [colunasRes, cardsRes, etiquetasRes, vinculosRes, imagensRes, arquivosRes, comentariosRes, checklistRes].find(
     (res) => res.error,
   );
   if (primeiroErro?.error) throw erroTabela(primeiroErro.error.message);
 
-  if (
-    clientesCardRes.error &&
-    !/confec_kanban_card_clientes|schema cache|does not exist/i.test(clientesCardRes.error.message)
-  ) {
-    throw erroTabela(clientesCardRes.error.message);
+  // Tabela nova: fora do Promise.all para nunca derrubar o quadro se a migration não rodou.
+  let clientesCardRows: { card_id: string; cliente_id: string; position?: number | null }[] = [];
+  try {
+    const clientesCardRes = await supabase
+      .from('confec_kanban_card_clientes')
+      .select('card_id,cliente_id,position')
+      .order('position');
+    if (clientesCardRes.error) {
+      if (!vinculosClientesIgnoraveis(clientesCardRes.error.message)) {
+        throw erroTabela(clientesCardRes.error.message);
+      }
+    } else {
+      clientesCardRows = (clientesCardRes.data ?? []) as typeof clientesCardRows;
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : `${e}`;
+    if (!vinculosClientesIgnoraveis(msg) && !/migration_confec_kanban_card_clientes/i.test(msg)) {
+      throw e instanceof Error ? e : new Error(msg);
+    }
   }
 
   const etiquetas = (etiquetasRes.data ?? []) as ConfecEtiqueta[];
@@ -266,11 +274,7 @@ export async function carregarQuadroConfec(): Promise<QuadroConfec> {
   }
 
   const clientesIdsPorCard = new Map<string, string[]>();
-  for (const row of (clientesCardRes.error ? [] : (clientesCardRes.data ?? [])) as {
-    card_id: string;
-    cliente_id: string;
-    position?: number | null;
-  }[]) {
+  for (const row of clientesCardRows) {
     const cardId = `${row.card_id ?? ''}`.trim();
     const clienteId = `${row.cliente_id ?? ''}`.trim();
     if (!cardId || !clienteId) continue;
