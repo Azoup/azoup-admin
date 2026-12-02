@@ -8,6 +8,24 @@ import { useTheme } from '@/src/contexts/ThemeContext';
 import type { ClienteAzoupRow } from '@/src/types/azoup';
 import { rotuloCliente } from '@/src/utils/cliente-label';
 
+function semAcento(valor: string): string {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function nomeEmpresaMatriz(cliente: ClienteAzoupRow): string {
+  return `${cliente.empresa_matriz_nome ?? ''}`.trim();
+}
+
+function rotuloClienteEmpresa(cliente: ClienteAzoupRow): string {
+  const nome = rotuloCliente(cliente);
+  const empresa = nomeEmpresaMatriz(cliente);
+  if (!empresa || semAcento(empresa) === semAcento(nome)) return nome;
+  return `${nome} — ${empresa}`;
+}
+
 type Props = {
   clientes: ClienteAzoupRow[];
   selecionados: ClienteAzoupRow[];
@@ -24,11 +42,16 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, 
   const ids = useMemo(() => new Set(selecionados.map((c) => c.id)), [selecionados]);
 
   const exibidos = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const termo = semAcento(busca.trim());
     const base = termo
-      ? clientes.filter((c) =>
-          [rotuloCliente(c), c.email, c.nome, c.telefone].filter(Boolean).join(' ').toLowerCase().includes(termo),
-        )
+      ? clientes.filter((c) => {
+          const blob = semAcento(
+            [rotuloCliente(c), nomeEmpresaMatriz(c), c.email, c.nome, c.nome_fantasia, c.razao_social, c.telefone]
+              .filter(Boolean)
+              .join(' '),
+          );
+          return blob.includes(termo);
+        })
       : clientes;
     return base.slice(0, 80);
   }, [busca, clientes]);
@@ -37,7 +60,7 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, 
     selecionados.length === 0
       ? emptyLabel ?? 'Todos os clientes'
       : selecionados.length === 1
-        ? rotuloCliente(selecionados[0])
+        ? rotuloClienteEmpresa(selecionados[0])
         : `${selecionados.length} clientes selecionados`;
 
   function alternar(cliente: ClienteAzoupRow) {
@@ -65,8 +88,8 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, 
               onPress={() => alternar(cliente)}
               style={[styles.chip, { borderColor: theme.cadastroAction, backgroundColor: `${theme.cadastroAction}18` }]}
             >
-              <Text style={{ color: theme.headerText, fontWeight: '700', fontSize: 12 }} numberOfLines={1}>
-                {rotuloCliente(cliente)}
+              <Text style={{ color: theme.headerText, fontWeight: '700', fontSize: 12 }} numberOfLines={2}>
+                {rotuloClienteEmpresa(cliente)}
               </Text>
               <FontAwesome name="times" size={11} color={theme.textMuted} />
             </Pressable>
@@ -82,7 +105,7 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, 
           <FormInput
             value={busca}
             onChangeText={setBusca}
-            placeholder="Buscar cliente…"
+            placeholder="Buscar cliente ou empresa…"
             autoCapitalize="none"
           />
           <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 240 }}>
@@ -106,7 +129,11 @@ export function ClienteMultiSelect({ clientes, selecionados, onChange, loading, 
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: theme.headerText, fontWeight: marcado ? '800' : '600' }}>{rotuloCliente(cliente)}</Text>
-                      {cliente.email ? <Text style={{ color: theme.textMuted, fontSize: 12 }}>{cliente.email}</Text> : null}
+                      {nomeEmpresaMatriz(cliente) ? (
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{nomeEmpresaMatriz(cliente)}</Text>
+                      ) : cliente.email ? (
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>{cliente.email}</Text>
+                      ) : null}
                     </View>
                   </Pressable>
                 );
@@ -138,7 +165,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    maxWidth: 220,
+    maxWidth: 360,
   },
   painel: { borderWidth: 1, borderRadius: 10, padding: 8, gap: 8 },
   opcao: {
