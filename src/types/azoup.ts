@@ -373,6 +373,8 @@ export interface AdminPreCadastroRow {
   pdv_assentos: number;
   ecommerce_lojas: number;
   conciliacao_contas: number;
+  /** Maquininhas TEF contratadas no convite. R$ 99 cada, na mesma fatura. */
+  tef_maquininhas?: number | null;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;
@@ -421,6 +423,7 @@ export type InserirPreCadastroInput = {
   pdv_assentos?: number;
   ecommerce_lojas?: number;
   conciliacao_contas?: number;
+  tef_maquininhas?: number;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;

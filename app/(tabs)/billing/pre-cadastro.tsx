@@ -44,6 +44,7 @@ import {
   precoIntegracaoAvulsoDeSettings,
   precoModuloAmbosDeSettings,
   precoUsuarioAvulsoDeSettings,
+  PRECO_TEF_MAQUININHA,
   quoteAvulso,
   rotuloModuloAvulso,
   valorAnualEfetivo,
@@ -235,6 +236,7 @@ export default function PreCadastroAsaasScreen() {
   const [empresasAdicionais, setEmpresasAdicionais] = useState(0);
   const [ecommerceLojas, setEcommerceLojas] = useState(0);
   const [conciliacaoContas, setConciliacaoContas] = useState(0);
+  const [tefMaquininhas, setTefMaquininhas] = useState(0);
   const [overrideMensal, setOverrideMensal] = useState('');
   const [overrideAnual, setOverrideAnual] = useState('');
 
@@ -261,6 +263,7 @@ export default function PreCadastroAsaasScreen() {
     setEmpresasAdicionais(0);
     setEcommerceLojas(0);
     setConciliacaoContas(0);
+    setTefMaquininhas(0);
     setOverrideMensal('');
     setOverrideAnual('');
     setLinkGerado(null);
@@ -408,6 +411,7 @@ export default function PreCadastroAsaasScreen() {
       empresasAdicionais: clampQty(empresasAdicionais),
       conciliacaoContas: clampQty(conciliacaoContas),
       integracoes: clampQty(ecommerceLojas),
+      tefMaquininhas: moduloAvulso === 'confec' ? 0 : clampQty(tefMaquininhas),
       precoUsuario: precoUsuarioAvulsoDeSettings(settings),
       precoEmpresa: precoEmpresaAvulsoDeSettings(settings),
       precoModuloAmbos: precoModuloAmbosDeSettings(settings),
@@ -418,7 +422,7 @@ export default function PreCadastroAsaasScreen() {
       descontoAnualReais:
         settings?.desconto_plano_anual_tipo === 'amount' ? Number(settings?.desconto_plano_anual_reais) || 0 : 0,
     });
-  }, [moduloAvulso, usuariosContratados, settingsQuery.data, empresasAdicionais, ecommerceLojas, conciliacaoContas]);
+  }, [moduloAvulso, usuariosContratados, settingsQuery.data, empresasAdicionais, ecommerceLojas, conciliacaoContas, tefMaquininhas]);
 
   const mensalOverrideNum = useMemo(() => {
     if (!overrideMensal.trim()) return null;
@@ -470,6 +474,9 @@ export default function PreCadastroAsaasScreen() {
       if (clampQty(usuariosContratados) < 1) {
         throw new Error('Informe ao menos 1 usuário contratado.');
       }
+      if (clampQty(tefMaquininhas) > 0 && moduloAvulso === 'confec') {
+        throw new Error('TEF exige o módulo PDV (ou Confec e PDV).');
+      }
       if (overrideMensal.trim() && mensalOverrideNum == null) {
         throw new Error('Override mensal inválido. Use formato 1.234,56.');
       }
@@ -490,6 +497,7 @@ export default function PreCadastroAsaasScreen() {
         empresas_adicionais: clampQty(empresasAdicionais),
         ecommerce_lojas: clampQty(ecommerceLojas),
         conciliacao_contas: clampQty(conciliacaoContas),
+        tef_maquininhas: moduloAvulso === 'confec' ? 0 : clampQty(tefMaquininhas),
         valor_mensal_calculado: quote.totalMensal,
         valor_mensal_override: mensalOverrideNum,
         valor_anual_calculado: quote.totalAnual,
@@ -617,7 +625,8 @@ export default function PreCadastroAsaasScreen() {
           item.empresas_adicionais > 0 ||
           item.pdv_assentos > 0 ||
           item.ecommerce_lojas > 0 ||
-          item.conciliacao_contas > 0) && (
+          item.conciliacao_contas > 0 ||
+          (item.tef_maquininhas ?? 0) > 0) && (
           <Text style={styles.cardExtras}>
             {[
               usuariosCard > 0
@@ -629,6 +638,7 @@ export default function PreCadastroAsaasScreen() {
               !avulso && item.pdv_assentos > 0 ? `${item.pdv_assentos} PDV` : null,
               item.ecommerce_lojas > 0 ? `${item.ecommerce_lojas} integração` : null,
               item.conciliacao_contas > 0 ? `${item.conciliacao_contas} conciliação` : null,
+              (item.tef_maquininhas ?? 0) > 0 ? `${item.tef_maquininhas} TEF` : null,
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -922,6 +932,15 @@ export default function PreCadastroAsaasScreen() {
                     </Text>
                     <QtyStepper value={ecommerceLojas} onChange={setEcommerceLojas} />
                   </View>
+                  {moduloAvulso === 'pdv' || moduloAvulso === 'ambos' ? (
+                    <View style={{ gap: 6 }}>
+                      <Text style={{ fontWeight: '700', color: theme.headerText }}>TEF (maquininhas)</Text>
+                      <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                        {formatBRLFromReais(PRECO_TEF_MAQUININHA)}/maquininha/mês · entra na mesma fatura. Não substitui o plano nem o login do PDV. O pareamento é feito depois no PDV.
+                      </Text>
+                      <QtyStepper value={tefMaquininhas} onChange={setTefMaquininhas} />
+                    </View>
+                  ) : null}
                   {moduloAvulso === 'ambos' ? (
                     <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                       Confec e PDV: +{formatBRLFromReais(precoModuloAmbosDeSettings(settingsQuery.data))} (uma vez na conta)

@@ -5,6 +5,8 @@ export const PRECO_PDV_DEFAULT = 97;
 export const PRECO_ECOMMERCE_DEFAULT = 97;
 export const PRECO_EMPRESA_FALLBACK = 199;
 export const PRECO_AVULSO_DEFAULT = 99;
+/** TEF: uma maquininha por mês. Sem adesão e sem mensalidade de loja. */
+export const PRECO_TEF_MAQUININHA = 99;
 export const CONFEC_CONVITE_BASE_URL = 'https://confec.azoup.com.br/convite';
 
 export type ModuloAvulso = 'confec' | 'pdv' | 'ambos';
@@ -42,6 +44,8 @@ export type PreCadastroQuoteAvulsoInput = {
   conciliacaoContas: number;
   /** Lojas / integrações e-commerce. */
   integracoes: number;
+  /** Maquininhas TEF. Só entra na cotação com módulo PDV ou Confec e PDV. */
+  tefMaquininhas?: number;
   precoUsuario?: number;
   precoEmpresa?: number;
   precoModuloAmbos?: number;
@@ -155,6 +159,12 @@ export function quoteAvulso(input: PreCadastroQuoteAvulsoInput): PreCadastroQuot
     line('empresas', 'Empresa adicional', input.empresasAdicionais, precoEmpresa),
     line('conciliacao', 'Conta de conciliação bancária', input.conciliacaoContas, precoConciliacao),
     line('integracao', 'Integração', input.integracoes, precoIntegracao),
+    line(
+      'tef',
+      'TEF (maquininha)',
+      modulo === 'pdv' || modulo === 'ambos' ? input.tefMaquininhas : 0,
+      PRECO_TEF_MAQUININHA,
+    ),
   ].filter((item): item is PreCadastroQuoteLine => Boolean(item));
 
   if (modulo === 'confec' || modulo === 'pdv') {

@@ -16,6 +16,11 @@ O formulário de pré-cadastro só gera convite avulso (sem toggle legado).
 - `modulo_cobranca` = `confec` | `pdv` | `ambos`
 - `usuarios_contratados` ≥ 1 (não use `usuarios_adicionais`)
 - `empresas_adicionais`, `conciliacao_contas`, `ecommerce_lojas`
+- `tef_maquininhas` ≥ 0 (só com módulo `pdv` ou `ambos`). R$ 99 por maquininha/mês, na mesma fatura. Não cria loja Smart TEF e não grava `pdv_assentos`.
+
+Migration: `supabase/sql/migration_pre_cadastro_tef.sql`
+
+O seletor só cobra. Não liga a maquininha, não cria loja Smart TEF e não chama a API. O pareamento é depois, no PDV (Configurações → TEF). Não usar o botão “Assinar dispositivo” do PDV em quem já veio com quantidade no convite. O Confec não cobra TEF no Trial; enquanto o boleto estiver aberto, `pdv_tef_dispositivos_contratados` fica 0.
 - `plano_id` pode ser null (Confec usa o plano interno **Avulso**)
 
 Preços em `admin_billing_settings`: `preco_usuario_avulso`, `preco_empresa_avulso`, `preco_modulo_ambos`, `preco_conciliacao_avulso`, `preco_integracao_avulso` (tela Cobrança → Preços da cobrança avulsa).

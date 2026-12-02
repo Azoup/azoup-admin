@@ -89,6 +89,7 @@ function montarLinha(input: InserirPreCadastroInput): Record<string, unknown> {
       pdv_assentos: 0,
       ecommerce_lojas: intNaoNegativo(input.ecommerce_lojas),
       conciliacao_contas: intNaoNegativo(input.conciliacao_contas),
+      tef_maquininhas: modulo === 'confec' ? 0 : intNaoNegativo(input.tef_maquininhas),
     };
   }
 
@@ -163,6 +164,9 @@ export async function inserirPreCadastro(input: InserirPreCadastroInput): Promis
   }
 
   if (error) {
+    if (/tef_maquininhas/i.test(error.message)) {
+      throw new Error('Rode supabase/sql/migration_pre_cadastro_tef.sql no Supabase antes de gravar maquininhas TEF.');
+    }
     if (/modelo_cobranca|modulo_cobranca|usuarios_contratados/i.test(error.message)) {
       throw new Error('Rode supabase/sql/migration_asaas_cobranca_avulsa.sql no Supabase antes de gerar convite avulso.');
     }
