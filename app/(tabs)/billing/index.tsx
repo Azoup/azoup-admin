@@ -30,7 +30,7 @@ const LINKS = [
   {
     href: '/billing/anual' as const,
     title: 'Desconto do plano anual',
-    body: 'Percentual único no Anual do Asaas (admin_billing_settings.desconto_plano_anual_percent).',
+    body: 'Percentual ou valor em reais no Anual do Asaas (desconto único no total de 12 meses).',
     icon: 'tag' as const,
   },
   {

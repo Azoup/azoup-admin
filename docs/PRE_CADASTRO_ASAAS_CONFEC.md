@@ -70,7 +70,7 @@ Reutilizar `backend/billingQuote.js` → `quoteSubscription`:
 
 **Mensal cobrado:** `valor_mensal_override ?? valor_mensal_calculado`.
 
-**Anual (fidelidade mensal com desconto):** aplicar `%` de `desconto_plano_anual_percent` sobre o mensal efetivo. Mensalidade anual = mensal × (1 − %/100). Total ano = mensalidade anual × 12. Overrides: `valor_anual_override` substitui o total ano.
+**Anual:** `desconto_plano_anual_tipo` = `percent` (padrão) usa `%` de `desconto_plano_anual_percent` sobre o ano cheio. `amount` abate `desconto_plano_anual_reais` **uma vez** do total dos 12 meses (não de cada parcela). Mensalidade do cartão = total do ano / 12. O outro campo fica 0. Overrides: `valor_anual_override` substitui o total ano.
 
 Mínimo ASAAS: R$ 5,00 (`ASAAS_MIN_BRL`).
 

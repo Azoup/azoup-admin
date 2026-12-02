@@ -40,6 +40,8 @@ const CAMPO_LABELS: Record<string, string> = {
   armazenamento_gb_override: 'Armazenamento (GB)',
   trial_dias_padrao: 'Dias de trial padrão',
   desconto_plano_anual_percent: 'Desconto do plano anual (%)',
+  desconto_plano_anual_tipo: 'Tipo do desconto anual',
+  desconto_plano_anual_reais: 'Desconto do plano anual (R$)',
   promocao_ativa: 'Promoção ativa',
   promocao_inicio: 'Início da promoção',
   promocao_fim: 'Fim da promoção',

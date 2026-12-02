@@ -31,6 +31,8 @@ export type PreCadastroQuoteInput = {
   ecommerceLojas: number;
   conciliacaoContas: number;
   descontoAnualPercent: number;
+  /** Abatido uma vez do total dos 12 meses quando o tipo do desconto anual é valor fixo. */
+  descontoAnualReais?: number;
 };
 
 export type PreCadastroQuoteAvulsoInput = {
@@ -46,6 +48,7 @@ export type PreCadastroQuoteAvulsoInput = {
   precoConciliacao?: number;
   precoIntegracao?: number;
   descontoAnualPercent: number;
+  descontoAnualReais?: number;
 };
 
 export type PreCadastroQuoteResult = {
@@ -53,6 +56,7 @@ export type PreCadastroQuoteResult = {
   subtotal: number;
   totalMensal: number;
   descontoAnualPercent: number;
+  descontoAnualReais: number;
   mensalComDescontoAnual: number;
   totalAnual: number;
   bloqueio: 'abaixo_minimo_asaas' | null;
@@ -95,17 +99,25 @@ export function isModeloAvulso(value: unknown): boolean {
   return `${value ?? ''}`.trim().toLowerCase() === 'avulso';
 }
 
-function comDescontoAnual(totalMensal: number, descontoAnualPercent: number): PreCadastroQuoteResult {
+function comDescontoAnual(
+  totalMensal: number,
+  descontoAnualPercent: number,
+  descontoAnualReais = 0,
+): PreCadastroQuoteResult {
   const percent = Math.min(100, Math.max(0, Number(descontoAnualPercent) || 0));
-  const mensalComDescontoAnual = roundMoney(totalMensal * (1 - percent / 100));
-  const totalAnual = roundMoney(mensalComDescontoAnual * 12);
+  const reais = Math.max(0, Number(descontoAnualReais) || 0);
+  const anoCheio = roundMoney(totalMensal * 12);
+  const usaReais = reais > 0 && percent <= 0;
+  const totalAnual = usaReais ? roundMoney(Math.max(0, anoCheio - reais)) : roundMoney(anoCheio * (1 - percent / 100));
+  const mensalComDescontoAnual = roundMoney(totalAnual / 12);
   let bloqueio: 'abaixo_minimo_asaas' | null = null;
   if (totalMensal > 0 && totalMensal < ASAAS_MIN_BRL) bloqueio = 'abaixo_minimo_asaas';
   return {
     linhas: [],
     subtotal: totalMensal,
     totalMensal,
-    descontoAnualPercent: percent,
+    descontoAnualPercent: usaReais ? 0 : percent,
+    descontoAnualReais: usaReais ? reais : 0,
     mensalComDescontoAnual,
     totalAnual,
     bloqueio,
@@ -123,7 +135,7 @@ export function quotePreCadastro(input: PreCadastroQuoteInput): PreCadastroQuote
   ].filter((item): item is PreCadastroQuoteLine => Boolean(item));
 
   const subtotal = roundMoney(linhas.reduce((sum, item) => sum + item.total, 0));
-  const base = comDescontoAnual(subtotal, input.descontoAnualPercent);
+  const base = comDescontoAnual(subtotal, input.descontoAnualPercent, input.descontoAnualReais);
   return { ...base, linhas, subtotal, modelo: 'legado' };
 }
 
@@ -163,7 +175,7 @@ export function quoteAvulso(input: PreCadastroQuoteAvulsoInput): PreCadastroQuot
   });
 
   const subtotal = roundMoney(linhas.reduce((sum, item) => sum + item.total, 0));
-  const base = comDescontoAnual(subtotal, input.descontoAnualPercent);
+  const base = comDescontoAnual(subtotal, input.descontoAnualPercent, input.descontoAnualReais);
   return { ...base, linhas, subtotal, modelo: 'avulso', modulo };
 }
 

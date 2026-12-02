@@ -261,6 +261,9 @@ export interface AdminBillingSettingsRow {
   trial_dias_padrao?: number | null;
   trial_days_default?: number | null;
   desconto_plano_anual_percent?: number | null;
+  /** `percent` | `amount`. amount abate desconto_plano_anual_reais do total dos 12 meses. */
+  desconto_plano_anual_tipo?: 'percent' | 'amount' | string | null;
+  desconto_plano_anual_reais?: number | null;
   preco_pdv_assento?: number | null;
   preco_ecommerce_loja?: number | null;
   preco_conciliacao_conta?: number | null;

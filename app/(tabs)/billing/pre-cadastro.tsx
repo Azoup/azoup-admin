@@ -413,7 +413,10 @@ export default function PreCadastroAsaasScreen() {
       precoModuloAmbos: precoModuloAmbosDeSettings(settings),
       precoConciliacao: precoConciliacaoAvulsoDeSettings(settings),
       precoIntegracao: precoIntegracaoAvulsoDeSettings(settings),
-      descontoAnualPercent: Number(settings?.desconto_plano_anual_percent) || 0,
+      descontoAnualPercent:
+        settings?.desconto_plano_anual_tipo === 'amount' ? 0 : Number(settings?.desconto_plano_anual_percent) || 0,
+      descontoAnualReais:
+        settings?.desconto_plano_anual_tipo === 'amount' ? Number(settings?.desconto_plano_anual_reais) || 0 : 0,
     });
   }, [moduloAvulso, usuariosContratados, settingsQuery.data, empresasAdicionais, ecommerceLojas, conciliacaoContas]);
 
@@ -952,9 +955,11 @@ export default function PreCadastroAsaasScreen() {
                     </FormField>
                     <Text style={{ color: theme.textMuted }}>
                       Mensal efetivo: {formatBRLFromReais(mensalEfetivo)}
-                      {quote.descontoAnualPercent > 0
-                        ? ` · Anual (${quote.descontoAnualPercent}%): ${formatBRLFromReais(quote.mensalComDescontoAnual)}/mês · ano ${formatBRLFromReais(quote.totalAnual)}`
-                        : ` · Anual: ${formatBRLFromReais(quote.totalAnual)}`}
+                      {quote.descontoAnualReais > 0
+                        ? ` · Anual (−${formatBRLFromReais(quote.descontoAnualReais)}): ${formatBRLFromReais(quote.mensalComDescontoAnual)}/mês · ano ${formatBRLFromReais(quote.totalAnual)}`
+                        : quote.descontoAnualPercent > 0
+                          ? ` · Anual (${quote.descontoAnualPercent}%): ${formatBRLFromReais(quote.mensalComDescontoAnual)}/mês · ano ${formatBRLFromReais(quote.totalAnual)}`
+                          : ` · Anual: ${formatBRLFromReais(quote.totalAnual)}`}
                     </Text>
                     <FormField label="Override anual total (opcional)">
                       <FormInput

@@ -326,7 +326,9 @@ export async function atualizarOpcoesPlanoStripe(payload: UpdatePlanoOpcoesPaylo
 }
 
 export type UpdateDescontoPlanoAnualPayload = {
+  desconto_plano_anual_tipo: 'percent' | 'amount';
   desconto_plano_anual_percent: number;
+  desconto_plano_anual_reais: number;
   updated_by_admin?: string | null;
 };
 

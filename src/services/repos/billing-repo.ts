@@ -77,6 +77,9 @@ function normalizarBillingSettings(row: AdminBillingSettingsRow): AdminBillingSe
     trial_dias_padrao: trial,
     trial_days_default: trial,
     desconto_plano_anual_percent: numeroOuNulo(row.desconto_plano_anual_percent) ?? 0,
+    desconto_plano_anual_tipo:
+      `${row.desconto_plano_anual_tipo ?? 'percent'}`.trim().toLowerCase() === 'amount' ? 'amount' : 'percent',
+    desconto_plano_anual_reais: numeroOuNulo(row.desconto_plano_anual_reais) ?? 0,
     preco_usuario_avulso: numeroOuNulo(row.preco_usuario_avulso) ?? 99,
     preco_empresa_avulso: numeroOuNulo(row.preco_empresa_avulso) ?? 99,
     preco_modulo_ambos: numeroOuNulo(row.preco_modulo_ambos) ?? 99,
@@ -170,10 +173,18 @@ export async function obterBillingSettings(): Promise<AdminBillingSettingsRow | 
   return data ? normalizarBillingSettings(data as AdminBillingSettingsRow) : null;
 }
 
-export async function atualizarDescontoPlanoAnual(percent: number, adminEmail?: string | null): Promise<AdminBillingSettingsRow> {
-  const valor = parseDescontoPlanoAnualPercent(String(percent));
+export async function atualizarDescontoPlanoAnual(
+  input: { tipo: 'percent' | 'amount'; percent: number; reais: number },
+  adminEmail?: string | null,
+): Promise<AdminBillingSettingsRow> {
+  const tipo = input.tipo === 'amount' ? 'amount' : 'percent';
+  const percent = tipo === 'percent' ? parseDescontoPlanoAnualPercent(String(input.percent)) : 0;
+  const reais = tipo === 'amount' ? Math.round(Math.max(0, Number(input.reais)) * 100) / 100 : 0;
+  if (tipo === 'amount' && !Number.isFinite(reais)) throw new Error('Informe o desconto em reais.');
   const res = await atualizarDescontoPlanoAnualViaFunction({
-    desconto_plano_anual_percent: valor,
+    desconto_plano_anual_tipo: tipo,
+    desconto_plano_anual_percent: percent,
+    desconto_plano_anual_reais: reais,
     updated_by_admin: adminEmail?.trim() || null,
   });
   return normalizarBillingSettings(res.settings as AdminBillingSettingsRow);

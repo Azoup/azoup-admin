@@ -1532,22 +1532,39 @@ serve(async (req) => {
     }
 
     if (body.op === 'update_desconto_plano_anual') {
-      const bruto = Number(body.payload?.desconto_plano_anual_percent);
-      if (!Number.isFinite(bruto) || bruto < 0 || bruto > 100) {
-        throw new Error('O desconto deve ser de 0 a 100.');
+      const tipoRaw = `${body.payload?.desconto_plano_anual_tipo ?? 'percent'}`.trim().toLowerCase();
+      const tipo = tipoRaw === 'amount' ? 'amount' : 'percent';
+      let percent = 0;
+      let reais = 0;
+      if (tipo === 'percent') {
+        const bruto = Number(body.payload?.desconto_plano_anual_percent);
+        if (!Number.isFinite(bruto) || bruto < 0 || bruto > 100) {
+          throw new Error('O desconto deve ser de 0 a 100.');
+        }
+        percent = Math.round(bruto * 100) / 100;
+      } else {
+        const bruto = Number(body.payload?.desconto_plano_anual_reais);
+        if (!Number.isFinite(bruto) || bruto < 0) {
+          throw new Error('Informe o desconto em reais (0 ou mais).');
+        }
+        reais = Math.round(bruto * 100) / 100;
       }
-      const percent = Math.round(bruto * 100) / 100;
       const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
       const { data: settings, error: updErr } = await supabaseAdmin
         .from('admin_billing_settings')
         .update({
+          desconto_plano_anual_tipo: tipo,
           desconto_plano_anual_percent: percent,
+          desconto_plano_anual_reais: reais,
           updated_by_admin: adminEmail,
         } as never)
         .eq('id', 1)
         .select('*')
         .maybeSingle();
       if (updErr) {
+        if (/desconto_plano_anual_tipo|desconto_plano_anual_reais/i.test(updErr.message)) {
+          throw new Error('Colunas do desconto em reais ausentes. Rode migration_desconto_plano_anual_reais.sql no Supabase.');
+        }
         if (/desconto_plano_anual_percent/i.test(updErr.message)) {
           throw new Error('Coluna desconto_plano_anual_percent ausente. Rode migration_asaas_plano_anual.sql no Supabase.');
         }
