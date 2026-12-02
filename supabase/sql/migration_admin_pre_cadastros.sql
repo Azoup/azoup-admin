@@ -139,6 +139,6 @@ create policy painel_admin_pre_cadastros_delete
 on public.admin_pre_cadastros
 for delete
 to authenticated
-using (public.painel_admin_ativo(array['owner']::text[]));
+using (public.painel_admin_ativo(array['owner', 'manager']::text[]));
 
 grant select, insert, update, delete on public.admin_pre_cadastros to authenticated;

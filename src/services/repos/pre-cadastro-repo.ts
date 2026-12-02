@@ -175,6 +175,45 @@ export async function inserirPreCadastro(input: InserirPreCadastroInput): Promis
   return data as AdminPreCadastroRow;
 }
 
+const STATUS_CONVITE_EXCLUIVEL = new Set([
+  'rascunho',
+  'link_gerado',
+  'preenchendo',
+  'aguardando_pagamento',
+  'cancelado',
+  'expirado',
+]);
+
+/** Apaga o convite que ainda não foi pago. O link deixa de funcionar. */
+export async function excluirPreCadastro(id: string): Promise<void> {
+  const conviteId = `${id ?? ''}`.trim();
+  if (!conviteId) throw new Error('Convite inválido.');
+
+  const { data: atual, error: buscaErro } = await supabase
+    .from('admin_pre_cadastros')
+    .select('id,status,email')
+    .eq('id', conviteId)
+    .maybeSingle();
+  if (buscaErro) throw new Error(buscaErro.message);
+  if (!atual) throw new Error('Convite não encontrado.');
+
+  const status = `${(atual as { status?: string | null }).status ?? ''}`.trim();
+  if (!STATUS_CONVITE_EXCLUIVEL.has(status)) {
+    throw new Error('Convite já pago não pode ser excluído.');
+  }
+
+  const { data, error } = await supabase
+    .from('admin_pre_cadastros')
+    .delete()
+    .eq('id', conviteId)
+    .neq('status', 'pago')
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) {
+    throw new Error('Não foi possível excluir o convite. Confira se você tem permissão de owner ou manager.');
+  }
+}
+
 export async function cancelarPreCadastro(id: string): Promise<AdminPreCadastroRow> {
   const { data, error } = await supabase
     .from('admin_pre_cadastros')

@@ -28,6 +28,7 @@ import { buscarEnderecoPorCep } from '@/src/services/cep-service';
 import { buscarDadosCnpj } from '@/src/services/cnpj-service';
 import { listarPlanos, obterBillingSettings } from '@/src/services/repos/billing-repo';
 import {
+  excluirPreCadastro,
   inserirPreCadastro,
   listarPreCadastros,
   rotuloStatusPreCadastro,
@@ -208,6 +209,7 @@ export default function PreCadastroAsaasScreen() {
   const { horizontalPadding, contentMaxWidth } = useResponsiveLayout();
   const qc = useQueryClient();
   const { adminProfile, canManageBilling } = useAdminAuth();
+  const conviteExcluivel = (status: string | null | undefined) => status !== 'pago';
 
   const [modalAberto, setModalAberto] = useState(false);
   const [busca, setBusca] = useState('');
@@ -558,6 +560,47 @@ export default function PreCadastroAsaasScreen() {
     },
   });
 
+  const excluirMutation = useMutation({
+    mutationFn: async (item: AdminPreCadastroRow) => {
+      if (!canManageBilling) throw new Error('Sem permissão para excluir convite.');
+      if (!conviteExcluivel(item.status)) throw new Error('Convite já pago não pode ser excluído.');
+      await excluirPreCadastro(item.id);
+      await registrarAuditoria(
+        { id: adminProfile?.id, email: adminProfile?.email },
+        {
+          acao: 'PRE_CADASTRO_ASAAS_EXCLUIR',
+          entidade: 'admin_pre_cadastros',
+          entidade_id: item.id,
+          valores_anteriores: {
+            email: item.email,
+            status: item.status,
+            token: item.token,
+          },
+          valores_novos: {},
+        },
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin_pre_cadastros'] });
+    },
+    onError: (err: Error) => {
+      Alert.alert('Não foi possível excluir', err.message || 'Erro ao excluir o convite.');
+    },
+  });
+
+  function confirmarExclusao(item: AdminPreCadastroRow) {
+    const nome = item.nome_fantasia || item.razao_social || item.nome_dono || item.email;
+    const texto = `Excluir o convite de ${nome}? O link deixa de funcionar.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(texto)) excluirMutation.mutate(item);
+      return;
+    }
+    Alert.alert('Excluir convite', texto, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Excluir', style: 'destructive', onPress: () => excluirMutation.mutate(item) },
+    ]);
+  }
+
   async function copiarLink(link: string, opts?: { fecharModal?: boolean }) {
     try {
       await copiarTexto(link);
@@ -660,6 +703,17 @@ export default function PreCadastroAsaasScreen() {
               style={({ pressed }) => [styles.actionBtnGhost, { opacity: pressed ? 0.85 : 1 }]}>
               <FontAwesome name="external-link" size={13} color={theme.textMuted} />
               <Text style={[styles.actionBtnText, { color: theme.textMuted }]}>Abrir</Text>
+            </Pressable>
+          ) : null}
+          {canManageBilling && conviteExcluivel(item.status) ? (
+            <Pressable
+              onPress={() => confirmarExclusao(item)}
+              disabled={excluirMutation.isPending}
+              style={({ pressed }) => [styles.actionBtnGhost, { opacity: pressed ? 0.85 : 1 }]}>
+              <FontAwesome name="trash" size={13} color={theme.error} />
+              <Text style={[styles.actionBtnText, { color: theme.error }]}>
+                {excluirMutation.isPending && excluirMutation.variables?.id === item.id ? 'Excluindo…' : 'Excluir'}
+              </Text>
             </Pressable>
           ) : null}
         </View>
