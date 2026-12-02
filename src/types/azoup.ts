@@ -319,6 +319,8 @@ export interface AdminCouponRow {
   max_redemptions?: number | null;
   stripe_coupon_id?: string | null;
   stripe_promotion_code_id?: string | null;
+  /** true = só plano anual (desconto único no total de 12 meses). false = só mensalidade. */
+  cupom_anual?: boolean | null;
   active: boolean;
   created_by_admin?: string | null;
   created_at?: string | null;
@@ -337,6 +339,7 @@ export type InserirCupomAdminInput = {
   aplicavel_planos_ids?: number[];
   stripe_coupon_id?: string | null;
   stripe_promotion_code_id?: string | null;
+  cupom_anual?: boolean | null;
   created_by_admin?: string | null;
 };
 

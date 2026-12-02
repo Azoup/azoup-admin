@@ -27,6 +27,20 @@ Uma linha em `public.admin_coupons`, no mesmo Supabase do Confec. O painel já f
 | `stripe_coupon_id` | sim, hoje | A coluna ainda é obrigatória no banco. Continua preenchida pelo cupom do Stripe. |
 | `stripe_promotion_code_id` | sim, hoje | Idem. O Confec ASAAS não envia esse id ao ASAAS. |
 | `created_by_admin` | não | Quem criou, para auditoria. |
+| `cupom_anual` | sim | `false` por padrão. `true` = só plano anual. `false` = só mensalidade. |
+
+## Cupom anual
+
+Coluna `cupom_anual` em `admin_coupons` e em `assinatura_cupons` (`supabase/sql/migration_admin_coupons_cupom_anual.sql`).
+
+Não criar desconto no painel do Asaas. O Confec calcula o total e envia a mensalidade já com o desconto.
+
+| `cupom_anual` | Onde vale | Como calcula |
+| --- | --- | --- |
+| `true` | Só plano anual: sistema antigo, sistema novo e promoção. Quem escolhe mensal não usa. | Desconto **uma vez** sobre o total dos 12 meses. Não se repete em cada parcela. Mensalidade do cartão = (total do ano − desconto) / 12. |
+| `false` | Só mensalidade. Não pode ser usado no plano anual. | Desconto na mensalidade, pela `duration` (`once`, `repeating`, `forever`). |
+
+No painel, cupom anual grava `duration = once`. A duração mensal não se aplica. |
 
 O painel continua criando o cupom no Stripe junto, como já faz. Assim o mesmo código funciona para os dois provedores. O ASAAS não recebe esse cupom do Stripe. Ele recebe o valor calculado pelo Confec a partir desses campos.
 

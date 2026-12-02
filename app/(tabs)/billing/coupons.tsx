@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { ChipSelect } from '@/components/ui/ChipSelect';
+import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
 import { FormInput } from '@/components/ui/FormInput';
 import { BackLink } from '@/components/ui/BackLink';
@@ -85,6 +86,7 @@ export default function CouponsScreen() {
   const [maxRedemptions, setMaxRedemptions] = useState('');
   const [redeemBy, setRedeemBy] = useState('');
   const [novasOnly, setNovasOnly] = useState(true);
+  const [cupomAnual, setCupomAnual] = useState(false);
   const [selectedPlanIds, setSelectedPlanIds] = useState<number[]>([]);
 
   const planOptions = useMemo(() => {
@@ -134,6 +136,7 @@ export default function CouponsScreen() {
     setMonths('3');
     setMaxRedemptions('');
     setRedeemBy('');
+    setCupomAnual(false);
     setSelectedPlanIds([]);
   }
 
@@ -149,8 +152,8 @@ export default function CouponsScreen() {
         percent_off: percent.trim() ? Number(percent) : undefined,
         amount_off_centavos: reais != null ? Math.round(reais * 100) : undefined,
         currency: 'brl',
-        duration,
-        duration_in_months: duration === 'repeating' ? Number(months || '3') : undefined,
+        duration: cupomAnual ? 'once' : duration,
+        duration_in_months: cupomAnual || duration !== 'repeating' ? undefined : Number(months || '3'),
         max_redemptions: maxRedemptions.trim() ? Number(maxRedemptions) : undefined,
         redeem_by: redeemByYmd(redeemBy),
         apenas_novas_assinaturas: novasOnly,
@@ -192,8 +195,9 @@ export default function CouponsScreen() {
         codigo: promo.code ?? payload.codigo,
         percent_off: coupon.percent_off ?? payload.percent_off ?? null,
         amount_off_centavos: coupon.amount_off ?? payload.amount_off_centavos ?? null,
-        duration,
-        duration_in_months: duration === 'repeating' ? Number(months || '3') : undefined,
+        duration: cupomAnual ? 'once' : duration,
+        duration_in_months: cupomAnual || duration !== 'repeating' ? undefined : Number(months || '3'),
+        cupom_anual: cupomAnual,
         max_redemptions: payload.max_redemptions ?? null,
         redeem_by: payload.redeem_by,
         aplicavel_planos_ids: selectedPlanIds,
@@ -226,7 +230,7 @@ export default function CouponsScreen() {
       const erroData = validarRedeemByLocal(redeemBy);
       if (erroData) throw new Error(erroData);
 
-      if (duration === 'repeating') {
+      if (!cupomAnual && duration === 'repeating') {
         const meses = Number(months);
         if (!Number.isFinite(meses) || meses <= 0) throw new Error('Informe quantos meses o desconto vale.');
       }
@@ -249,8 +253,9 @@ export default function CouponsScreen() {
         codigo: codigoLimpo,
         percent_off: tipoDesconto === 'percent' ? percentOff : null,
         amount_off_reais: tipoDesconto === 'amount' ? reais : null,
-        duration,
-        duration_in_months: duration === 'repeating' ? Number(months) : undefined,
+        duration: cupomAnual ? 'once' : duration,
+        duration_in_months: cupomAnual || duration !== 'repeating' ? undefined : Number(months),
+        cupom_anual: cupomAnual,
         max_redemptions: max,
         redeem_by: redeemByYmd(redeemBy),
         aplicavel_planos_ids: selectedPlanIds,
@@ -352,10 +357,22 @@ export default function CouponsScreen() {
                   keyboardType="number-pad"
                 />
               </FormField>
+              <FormCheckbox
+                label="Cupom anual"
+                checked={cupomAnual}
+                onCheckedChange={setCupomAnual}
+              />
+              <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                {cupomAnual
+                  ? 'Só no plano anual (sistema antigo, novo e promoção). O desconto entra uma vez no total dos 12 meses. A mensalidade do cartão é (total do ano − desconto) / 12. Quem escolhe mensal não usa este cupom. O Confec calcula e envia a mensalidade já com desconto — não cria desconto no Asaas.'
+                  : 'Só na mensalidade. Não pode ser usado no plano anual.'}
+              </Text>
+              {!cupomAnual ? (
               <FormField label="Duração">
                 <ChipSelect options={['once', 'repeating', 'forever'] as const} value={duration} onChange={setDuration} />
               </FormField>
-              {duration === 'repeating' ? (
+              ) : null}
+              {!cupomAnual && duration === 'repeating' ? (
                 <FormField label="Meses repetindo">
                   <FormInput placeholder="3" value={months} onChangeText={setMonths} keyboardType="number-pad" />
                 </FormField>
@@ -427,6 +444,17 @@ export default function CouponsScreen() {
                   />
                 </FormField>
               )}
+              <FormCheckbox
+                label="Cupom anual"
+                checked={cupomAnual}
+                onCheckedChange={setCupomAnual}
+              />
+              <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                {cupomAnual
+                  ? 'Só no plano anual (sistema antigo, novo e promoção). O desconto entra uma vez no total dos 12 meses. A mensalidade do cartão é (total do ano − desconto) / 12. Quem escolhe mensal não usa este cupom. O Confec calcula e envia a mensalidade já com desconto — não cria desconto no Asaas.'
+                  : 'Só na mensalidade. Não pode ser usado no plano anual.'}
+              </Text>
+              {!cupomAnual ? (
               <FormField label="Duração" required>
                 <ChipSelect
                   options={['once', 'repeating', 'forever'] as const}
@@ -435,7 +463,8 @@ export default function CouponsScreen() {
                   labels={{ once: 'Uma vez', repeating: 'Por alguns meses', forever: 'Para sempre' }}
                 />
               </FormField>
-              {duration === 'repeating' ? (
+              ) : null}
+              {!cupomAnual && duration === 'repeating' ? (
                 <FormField label="Meses com desconto" required helper="Quantas mensalidades pagas o desconto vale.">
                   <FormInput placeholder="3" value={months} onChangeText={setMonths} keyboardType="number-pad" />
                 </FormField>
@@ -487,7 +516,9 @@ export default function CouponsScreen() {
             <Text style={{ color: theme.textMuted }}>{rotuloPlanos(item)}</Text>
             <Text style={{ color: theme.textMuted }}>{rotuloValidadeCupom(item.redeem_by)}</Text>
             <Text style={{ color: theme.textMuted }}>
-              {rotuloDuracaoCupom(item.duration, item.duration_in_months)}
+              {item.cupom_anual
+                ? 'Cupom anual · desconto único no total de 12 meses'
+                : `Só mensalidade · ${rotuloDuracaoCupom(item.duration, item.duration_in_months)}`}
             </Text>
             <Text style={{ color: theme.textMuted }}>
               Ativo: {item.active === false ? 'não' : 'sim'}

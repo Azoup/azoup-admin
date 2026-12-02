@@ -53,6 +53,7 @@ export function montarLinhaAdminCoupon(input: InserirCupomAdminInput): Omit<Admi
     max_redemptions: input.max_redemptions ?? null,
     stripe_coupon_id: input.stripe_coupon_id?.trim() || null,
     stripe_promotion_code_id: input.stripe_promotion_code_id?.trim() || null,
+    cupom_anual: input.cupom_anual === true,
     active: true,
     created_by_admin: input.created_by_admin ?? null,
   };
@@ -337,7 +338,12 @@ export async function listarCuponsAdmin(): Promise<AdminCouponRow[]> {
 export async function inserirCupomAdmin(input: InserirCupomAdminInput): Promise<AdminCouponRow> {
   const row = montarLinhaAdminCoupon(input);
   const { data, error } = await supabase.from('admin_coupons').insert(row as never).select('*').single();
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (/cupom_anual|schema cache/i.test(error.message)) {
+      throw new Error('Execute supabase/sql/migration_admin_coupons_cupom_anual.sql no Supabase antes de gravar o cupom anual.');
+    }
+    throw new Error(error.message);
+  }
   return data as AdminCouponRow;
 }
 
