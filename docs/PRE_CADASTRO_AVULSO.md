@@ -21,7 +21,10 @@ O formulário de pré-cadastro só gera convite avulso (sem toggle legado).
 Migration: `supabase/sql/migration_pre_cadastro_tef.sql`
 
 O seletor só cobra. Não liga a maquininha, não cria loja Smart TEF e não chama a API. O pareamento é depois, no PDV (Configurações → TEF). Não usar o botão “Assinar dispositivo” do PDV em quem já veio com quantidade no convite. O Confec não cobra TEF no Trial; enquanto o boleto estiver aberto, `pdv_tef_dispositivos_contratados` fica 0.
+- `somente_anual` (padrão `false`). `true` = o checkout deste convite não mostra a mensalidade; só o plano anual.
 - `plano_id` pode ser null (Confec usa o plano interno **Avulso**)
+
+Migration: `supabase/sql/migration_pre_cadastro_somente_anual.sql`
 
 Preços em `admin_billing_settings`: `preco_usuario_avulso`, `preco_empresa_avulso`, `preco_modulo_ambos`, `preco_conciliacao_avulso`, `preco_integracao_avulso` (tela Cobrança → Preços da cobrança avulsa).
 

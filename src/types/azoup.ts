@@ -375,6 +375,8 @@ export interface AdminPreCadastroRow {
   conciliacao_contas: number;
   /** Maquininhas TEF contratadas no convite. R$ 99 cada, na mesma fatura. */
   tef_maquininhas?: number | null;
+  /** true = checkout do convite só oferece o plano anual. */
+  somente_anual?: boolean | null;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;
@@ -424,6 +426,7 @@ export type InserirPreCadastroInput = {
   ecommerce_lojas?: number;
   conciliacao_contas?: number;
   tef_maquininhas?: number;
+  somente_anual?: boolean | null;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;

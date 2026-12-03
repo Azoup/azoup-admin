@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { BackLink } from '@/components/ui/BackLink';
+import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
 import { FormInput } from '@/components/ui/FormInput';
 import { FormSelect } from '@/components/ui/FormSelect';
@@ -239,6 +240,7 @@ export default function PreCadastroAsaasScreen() {
   const [ecommerceLojas, setEcommerceLojas] = useState(0);
   const [conciliacaoContas, setConciliacaoContas] = useState(0);
   const [tefMaquininhas, setTefMaquininhas] = useState(0);
+  const [somenteAnual, setSomenteAnual] = useState(false);
   const [overrideMensal, setOverrideMensal] = useState('');
   const [overrideAnual, setOverrideAnual] = useState('');
 
@@ -266,6 +268,7 @@ export default function PreCadastroAsaasScreen() {
     setEcommerceLojas(0);
     setConciliacaoContas(0);
     setTefMaquininhas(0);
+    setSomenteAnual(false);
     setOverrideMensal('');
     setOverrideAnual('');
     setLinkGerado(null);
@@ -500,6 +503,7 @@ export default function PreCadastroAsaasScreen() {
         ecommerce_lojas: clampQty(ecommerceLojas),
         conciliacao_contas: clampQty(conciliacaoContas),
         tef_maquininhas: moduloAvulso === 'confec' ? 0 : clampQty(tefMaquininhas),
+        somente_anual: somenteAnual,
         valor_mensal_calculado: quote.totalMensal,
         valor_mensal_override: mensalOverrideNum,
         valor_anual_calculado: quote.totalAnual,
@@ -542,6 +546,7 @@ export default function PreCadastroAsaasScreen() {
             usuarios_contratados: row.usuarios_contratados ?? null,
             plano_id: row.plano_id,
             email: row.email,
+            somente_anual: somenteAnual,
             valor_mensal: valorMensalEfetivo(row.valor_mensal_calculado, row.valor_mensal_override),
           },
         },
@@ -669,7 +674,8 @@ export default function PreCadastroAsaasScreen() {
           item.pdv_assentos > 0 ||
           item.ecommerce_lojas > 0 ||
           item.conciliacao_contas > 0 ||
-          (item.tef_maquininhas ?? 0) > 0) && (
+          (item.tef_maquininhas ?? 0) > 0 ||
+          item.somente_anual) && (
           <Text style={styles.cardExtras}>
             {[
               usuariosCard > 0
@@ -682,6 +688,7 @@ export default function PreCadastroAsaasScreen() {
               item.ecommerce_lojas > 0 ? `${item.ecommerce_lojas} integração` : null,
               item.conciliacao_contas > 0 ? `${item.conciliacao_contas} conciliação` : null,
               (item.tef_maquininhas ?? 0) > 0 ? `${item.tef_maquininhas} TEF` : null,
+              item.somente_anual ? 'Só anual' : null,
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -1001,6 +1008,20 @@ export default function PreCadastroAsaasScreen() {
                     </Text>
                   ) : null}
                 </View>
+              </View>
+
+              <View style={styles.modalBlock}>
+                <SectionLabel>Pagamento</SectionLabel>
+                <FormCheckbox
+                  label="Desativar opção mensal"
+                  checked={somenteAnual}
+                  onCheckedChange={setSomenteAnual}
+                />
+                <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                  {somenteAnual
+                    ? 'No checkout o cliente só vê o plano anual. A mensalidade não aparece.'
+                    : 'O cliente pode escolher mensal ou anual.'}
+                </Text>
               </View>
 
               <View style={styles.modalBlock}>

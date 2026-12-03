@@ -70,6 +70,7 @@ function montarLinha(input: InserirPreCadastroInput): Record<string, unknown> {
     regime_tributario: textoOuNulo(input.regime_tributario),
     apuracao_pis_cofins: textoOuNulo(input.apuracao_pis_cofins),
     criado_por_admin: textoOuNulo(input.criado_por_admin),
+    somente_anual: input.somente_anual === true,
   };
 
   if (avulso && `${input.modelo_cobranca ?? 'avulso'}`.toLowerCase() !== 'legado') {
@@ -164,6 +165,9 @@ export async function inserirPreCadastro(input: InserirPreCadastroInput): Promis
   }
 
   if (error) {
+    if (/somente_anual/i.test(error.message)) {
+      throw new Error('Rode supabase/sql/migration_pre_cadastro_somente_anual.sql no Supabase antes de desativar a opção mensal.');
+    }
     if (/tef_maquininhas/i.test(error.message)) {
       throw new Error('Rode supabase/sql/migration_pre_cadastro_tef.sql no Supabase antes de gravar maquininhas TEF.');
     }
