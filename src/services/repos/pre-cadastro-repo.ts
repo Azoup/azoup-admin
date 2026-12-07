@@ -71,6 +71,10 @@ function montarLinha(input: InserirPreCadastroInput): Record<string, unknown> {
     apuracao_pis_cofins: textoOuNulo(input.apuracao_pis_cofins),
     criado_por_admin: textoOuNulo(input.criado_por_admin),
     somente_anual: input.somente_anual === true,
+    cobranca_reuniao_tipo: input.cobranca_reuniao_tipo ?? null,
+    reunioes_contratadas: intNaoNegativo(input.reunioes_contratadas),
+    valor_reuniao: money(input.valor_reuniao),
+    consultoria_horas_mes: intNaoNegativo(input.consultoria_horas_mes),
   };
 
   if (avulso && `${input.modelo_cobranca ?? 'avulso'}`.toLowerCase() !== 'legado') {
@@ -168,6 +172,11 @@ export async function inserirPreCadastro(input: InserirPreCadastroInput): Promis
     if (/somente_anual/i.test(error.message)) {
       throw new Error('Rode supabase/sql/migration_pre_cadastro_somente_anual.sql no Supabase antes de desativar a opção mensal.');
     }
+    if (/consultoria_horas_mes|cobranca_reuniao_tipo|reunioes_contratadas|valor_reuniao/i.test(error.message)) {
+      throw new Error(
+        'Rode supabase/sql/migration_pre_cadastro_reuniao.sql e migration_pre_cadastro_consultoria.sql no Supabase antes de gravar implantação, reunião ou consultoria.',
+      );
+    }
     if (/tef_maquininhas/i.test(error.message)) {
       throw new Error('Rode supabase/sql/migration_pre_cadastro_tef.sql no Supabase antes de gravar maquininhas TEF.');
     }
@@ -187,6 +196,53 @@ const STATUS_CONVITE_EXCLUIVEL = new Set([
   'cancelado',
   'expirado',
 ]);
+
+/** Grava a cobrança única de implantação ou de reuniões avulsas. Não altera o mensal. */
+export async function definirCobrancaReuniaoPreCadastro(params: {
+  id: string;
+  cobranca_reuniao_tipo: 'implantacao' | 'avulsa' | 'consultoria' | null;
+  reunioes_contratadas: number;
+  valor_reuniao: number;
+  consultoria_horas_mes: number;
+}): Promise<AdminPreCadastroRow> {
+  const conviteId = `${params.id ?? ''}`.trim();
+  if (!conviteId) throw new Error('Convite inválido.');
+
+  const { data: atual, error: buscaErro } = await supabase
+    .from('admin_pre_cadastros')
+    .select('id,status')
+    .eq('id', conviteId)
+    .maybeSingle();
+  if (buscaErro) throw new Error(buscaErro.message);
+  if (!atual) throw new Error('Convite não encontrado.');
+  if (`${(atual as { status?: string | null }).status ?? ''}` === 'pago') {
+    throw new Error('Convite já pago. A cobrança de reuniões não pode mais ser alterada.');
+  }
+
+  const patch = {
+    cobranca_reuniao_tipo: params.cobranca_reuniao_tipo,
+    reunioes_contratadas: intNaoNegativo(params.reunioes_contratadas),
+    valor_reuniao: money(params.valor_reuniao),
+    consultoria_horas_mes: intNaoNegativo(params.consultoria_horas_mes),
+  };
+  const { data, error } = await supabase
+    .from('admin_pre_cadastros')
+    .update(patch as never)
+    .eq('id', conviteId)
+    .neq('status', 'pago')
+    .select('*')
+    .maybeSingle();
+  if (error) {
+    if (/consultoria_horas_mes|cobranca_reuniao_tipo|reunioes_contratadas|valor_reuniao/i.test(error.message)) {
+      throw new Error(
+        'Rode supabase/sql/migration_pre_cadastro_reuniao.sql e migration_pre_cadastro_consultoria.sql no Supabase antes de gravar implantação, reunião ou consultoria.',
+      );
+    }
+    throw new Error(error.message);
+  }
+  if (!data) throw new Error('Não foi possível gravar a cobrança de reuniões.');
+  return data as AdminPreCadastroRow;
+}
 
 /** Apaga o convite que ainda não foi pago. O link deixa de funcionar. */
 export async function excluirPreCadastro(id: string): Promise<void> {

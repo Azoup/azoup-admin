@@ -1,4 +1,6 @@
 import {
+  HORAS_CONSULTORIA_MES,
+  PRECO_CONSULTORIA,
   PRECO_IMPLANTACAO_DEFAULT,
   PRECO_REUNIAO_AVULSA_DEFAULT,
   REUNIOES_POR_IMPLANTACAO_DEFAULT,
@@ -127,6 +129,52 @@ export async function listarHistoricoCreditosReuniao(clienteId: string, limit = 
     observacao?: string | null;
     created_at?: string | null;
   }>;
+}
+
+export type TipoCobrancaReuniaoConvite = 'implantacao' | 'avulsa' | 'consultoria';
+
+/** Cobrança única do convite. Avulsa = quantidade × preço unitário. Não entra no mensal. */
+export function montarCobrancaReuniaoConvite(input: {
+  tipo: 'nenhuma' | TipoCobrancaReuniaoConvite;
+  quantidadeAvulsa: number;
+  precoImplantacao: number;
+  reunioesPorImplantacao: number;
+  precoAvulsa: number;
+}): {
+  cobranca_reuniao_tipo: TipoCobrancaReuniaoConvite | null;
+  reunioes_contratadas: number;
+  valor_reuniao: number;
+  consultoria_horas_mes: number;
+} {
+  const dinheiro = (value: number) => Math.round((Number(value) || 0) * 100) / 100;
+  if (input.tipo === 'implantacao') {
+    const reunioes = Math.max(1, Math.floor(Number(input.reunioesPorImplantacao) || 0));
+    return {
+      cobranca_reuniao_tipo: 'implantacao',
+      reunioes_contratadas: reunioes,
+      valor_reuniao: dinheiro(input.precoImplantacao),
+      consultoria_horas_mes: 0,
+    };
+  }
+  if (input.tipo === 'avulsa') {
+    const quantidade = Math.max(1, Math.floor(Number(input.quantidadeAvulsa) || 0));
+    const unitario = dinheiro(input.precoAvulsa);
+    return {
+      cobranca_reuniao_tipo: 'avulsa',
+      reunioes_contratadas: quantidade,
+      valor_reuniao: dinheiro(quantidade * unitario),
+      consultoria_horas_mes: 0,
+    };
+  }
+  if (input.tipo === 'consultoria') {
+    return {
+      cobranca_reuniao_tipo: 'consultoria',
+      reunioes_contratadas: 0,
+      valor_reuniao: dinheiro(PRECO_CONSULTORIA),
+      consultoria_horas_mes: HORAS_CONSULTORIA_MES,
+    };
+  }
+  return { cobranca_reuniao_tipo: null, reunioes_contratadas: 0, valor_reuniao: 0, consultoria_horas_mes: 0 };
 }
 
 export function precosImplantacaoDeSettings(settings?: {

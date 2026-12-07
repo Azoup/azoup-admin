@@ -377,6 +377,14 @@ export interface AdminPreCadastroRow {
   tef_maquininhas?: number | null;
   /** true = checkout do convite só oferece o plano anual. */
   somente_anual?: boolean | null;
+  /** null, implantacao, avulsa ou consultoria. Cobrança única, fora do mensal. */
+  cobranca_reuniao_tipo?: 'implantacao' | 'avulsa' | 'consultoria' | string | null;
+  /** Créditos da cobrança única. Implantação = pacote. Avulsa = quantidade. Consultoria = 0. */
+  reunioes_contratadas?: number | null;
+  /** Valor único já calculado. Avulsa = quantidade × preço unitário. Consultoria = 4320, sem parcela. */
+  valor_reuniao?: number | null;
+  /** Horas de consultoria por mês deste pagamento único. 0 quando não é consultoria. */
+  consultoria_horas_mes?: number | null;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;
@@ -427,6 +435,10 @@ export type InserirPreCadastroInput = {
   conciliacao_contas?: number;
   tef_maquininhas?: number;
   somente_anual?: boolean | null;
+  cobranca_reuniao_tipo?: 'implantacao' | 'avulsa' | 'consultoria' | null;
+  reunioes_contratadas?: number | null;
+  valor_reuniao?: number | null;
+  consultoria_horas_mes?: number | null;
   valor_mensal_calculado: number;
   valor_mensal_override?: number | null;
   valor_anual_calculado: number;

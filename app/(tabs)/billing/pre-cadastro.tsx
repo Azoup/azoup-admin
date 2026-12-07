@@ -22,6 +22,7 @@ import { FormSelect } from '@/components/ui/FormSelect';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Text } from '@/components/Themed';
+import { HORAS_CONSULTORIA_MES, PRECO_CONSULTORIA } from '@/src/constants/implantacao-reunioes';
 import { useAdminAuth } from '@/src/contexts/AdminAuthContext';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { registrarAuditoria } from '@/src/services/audit';
@@ -29,6 +30,12 @@ import { buscarEnderecoPorCep } from '@/src/services/cep-service';
 import { buscarDadosCnpj } from '@/src/services/cnpj-service';
 import { listarPlanos, obterBillingSettings } from '@/src/services/repos/billing-repo';
 import {
+  montarCobrancaReuniaoConvite,
+  precosImplantacaoDeSettings,
+  type TipoCobrancaReuniaoConvite,
+} from '@/src/services/repos/implantacao-reunioes-repo';
+import {
+  definirCobrancaReuniaoPreCadastro,
   excluirPreCadastro,
   inserirPreCadastro,
   listarPreCadastros,
@@ -195,6 +202,111 @@ function QtyStepper({
   );
 }
 
+type EscolhaReuniao = 'nenhuma' | TipoCobrancaReuniaoConvite;
+
+function rotuloReuniaoConvite(
+  item: Pick<AdminPreCadastroRow, 'cobranca_reuniao_tipo' | 'reunioes_contratadas' | 'valor_reuniao' | 'consultoria_horas_mes'>,
+): string | null {
+  const tipo = `${item.cobranca_reuniao_tipo ?? ''}`.trim();
+  const reunioes = Math.max(0, Math.floor(Number(item.reunioes_contratadas) || 0));
+  const valor = Number(item.valor_reuniao) || 0;
+  const horas = Math.max(0, Math.floor(Number(item.consultoria_horas_mes) || 0));
+  if (tipo === 'implantacao' && valor > 0) {
+    return `Implantação ${formatBRLFromReais(valor)} (${reunioes} reuniões)`;
+  }
+  if (tipo === 'avulsa' && reunioes > 0) {
+    return `${reunioes} ${reunioes === 1 ? 'reunião avulsa' : 'reuniões avulsas'} · ${formatBRLFromReais(valor)}`;
+  }
+  if (tipo === 'consultoria' && valor > 0) {
+    return `Consultoria ${formatBRLFromReais(valor)} (${horas}h/mês, à vista)`;
+  }
+  return null;
+}
+
+function EscolhaPagamentoReuniao({
+  tipo,
+  onTipo,
+  quantidade,
+  onQuantidade,
+  precoImplantacao,
+  reunioesPacote,
+  precoAvulsa,
+}: {
+  tipo: EscolhaReuniao;
+  onTipo: (next: EscolhaReuniao) => void;
+  quantidade: number;
+  onQuantidade: (next: number) => void;
+  precoImplantacao: number;
+  reunioesPacote: number;
+  precoAvulsa: number;
+}) {
+  const { theme } = useTheme();
+  const cobranca = montarCobrancaReuniaoConvite({
+    tipo,
+    quantidadeAvulsa: quantidade,
+    precoImplantacao,
+    reunioesPorImplantacao: reunioesPacote,
+    precoAvulsa,
+  });
+  const opcoes: Array<{ id: EscolhaReuniao; titulo: string; detalhe: string }> = [
+    { id: 'nenhuma', titulo: 'Sem cobrança extra', detalhe: 'O convite segue só com a mensalidade ou o anual.' },
+    {
+      id: 'implantacao',
+      titulo: `Implantação · ${formatBRLFromReais(precoImplantacao)}`,
+      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal.`,
+    },
+    {
+      id: 'avulsa',
+      titulo: `Reuniões avulsas · ${formatBRLFromReais(precoAvulsa)} cada`,
+      detalhe: 'A quantidade multiplica o valor de uma reunião.',
+    },
+    {
+      id: 'consultoria',
+      titulo: `Consultoria · ${formatBRLFromReais(PRECO_CONSULTORIA)}`,
+      detalhe: `${HORAS_CONSULTORIA_MES} horas por mês. Pagamento único, sem parcela e sem mensalidade. Para mais horas, outro link.`,
+    },
+  ];
+
+  return (
+    <View style={{ gap: 10 }}>
+      {opcoes.map((opcao) => {
+        const ativa = tipo === opcao.id;
+        return (
+          <Pressable
+            key={opcao.id}
+            accessibilityRole="button"
+            onPress={() => onTipo(opcao.id)}
+            style={{
+              gap: 4,
+              padding: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: ativa ? theme.cadastroAction : theme.border,
+              backgroundColor: ativa ? `${theme.cadastroAction}14` : theme.surface,
+            }}>
+            <Text style={{ fontWeight: '800', color: theme.headerText }}>{opcao.titulo}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>{opcao.detalhe}</Text>
+          </Pressable>
+        );
+      })}
+      {tipo === 'avulsa' ? (
+        <View style={{ gap: 8, paddingTop: 4 }}>
+          <Text style={{ fontWeight: '700', color: theme.headerText }}>Quantidade</Text>
+          <QtyStepper value={Math.max(1, quantidade)} onChange={onQuantidade} min={1} />
+          <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+            {cobranca.reunioes_contratadas} × {formatBRLFromReais(precoAvulsa)} = {formatBRLFromReais(cobranca.valor_reuniao)}
+          </Text>
+        </View>
+      ) : null}
+      {tipo !== 'nenhuma' ? (
+        <Text style={{ fontWeight: '800', color: theme.headerText }}>
+          Cobrança única: {formatBRLFromReais(cobranca.valor_reuniao)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function SectionLabel({ children }: { children: string }) {
   const { theme } = useTheme();
   return (
@@ -241,12 +353,18 @@ export default function PreCadastroAsaasScreen() {
   const [conciliacaoContas, setConciliacaoContas] = useState(0);
   const [tefMaquininhas, setTefMaquininhas] = useState(0);
   const [somenteAnual, setSomenteAnual] = useState(false);
+  const [tipoReuniaoNovo, setTipoReuniaoNovo] = useState<EscolhaReuniao>('nenhuma');
+  const [qtdAvulsaNovo, setQtdAvulsaNovo] = useState(1);
+  const [reuniaoAlvo, setReuniaoAlvo] = useState<AdminPreCadastroRow | null>(null);
+  const [tipoReuniaoEdicao, setTipoReuniaoEdicao] = useState<EscolhaReuniao>('nenhuma');
+  const [qtdAvulsaEdicao, setQtdAvulsaEdicao] = useState(1);
   const [overrideMensal, setOverrideMensal] = useState('');
   const [overrideAnual, setOverrideAnual] = useState('');
 
   const planosQuery = useQuery({ queryKey: ['planos_assinatura'], queryFn: listarPlanos });
   const settingsQuery = useQuery({ queryKey: ['admin_billing_settings'], queryFn: obterBillingSettings });
   const listaQuery = useQuery({ queryKey: ['admin_pre_cadastros'], queryFn: () => listarPreCadastros(80) });
+  const precosReuniao = useMemo(() => precosImplantacaoDeSettings(settingsQuery.data), [settingsQuery.data]);
 
   const limparForm = useCallback(() => {
     setNomeDono('');
@@ -269,6 +387,8 @@ export default function PreCadastroAsaasScreen() {
     setConciliacaoContas(0);
     setTefMaquininhas(0);
     setSomenteAnual(false);
+    setTipoReuniaoNovo('nenhuma');
+    setQtdAvulsaNovo(1);
     setOverrideMensal('');
     setOverrideAnual('');
     setLinkGerado(null);
@@ -504,6 +624,13 @@ export default function PreCadastroAsaasScreen() {
         conciliacao_contas: clampQty(conciliacaoContas),
         tef_maquininhas: moduloAvulso === 'confec' ? 0 : clampQty(tefMaquininhas),
         somente_anual: somenteAnual,
+        ...montarCobrancaReuniaoConvite({
+          tipo: tipoReuniaoNovo,
+          quantidadeAvulsa: qtdAvulsaNovo,
+          precoImplantacao: precosReuniao.precoImplantacao,
+          reunioesPorImplantacao: precosReuniao.reunioesPorImplantacao,
+          precoAvulsa: precosReuniao.precoAvulsa,
+        }),
         valor_mensal_calculado: quote.totalMensal,
         valor_mensal_override: mensalOverrideNum,
         valor_anual_calculado: quote.totalAnual,
@@ -547,6 +674,10 @@ export default function PreCadastroAsaasScreen() {
             plano_id: row.plano_id,
             email: row.email,
             somente_anual: somenteAnual,
+            cobranca_reuniao_tipo: row.cobranca_reuniao_tipo ?? null,
+            reunioes_contratadas: row.reunioes_contratadas ?? 0,
+            valor_reuniao: row.valor_reuniao ?? 0,
+            consultoria_horas_mes: row.consultoria_horas_mes ?? 0,
             valor_mensal: valorMensalEfetivo(row.valor_mensal_calculado, row.valor_mensal_override),
           },
         },
@@ -592,6 +723,56 @@ export default function PreCadastroAsaasScreen() {
       Alert.alert('Não foi possível excluir', err.message || 'Erro ao excluir o convite.');
     },
   });
+
+  const reuniaoMutation = useMutation({
+    mutationFn: async () => {
+      if (!reuniaoAlvo) throw new Error('Convite inválido.');
+      if (!canManageBilling) throw new Error('Sem permissão para alterar o convite.');
+      const cobranca = montarCobrancaReuniaoConvite({
+        tipo: tipoReuniaoEdicao,
+        quantidadeAvulsa: qtdAvulsaEdicao,
+        precoImplantacao: precosReuniao.precoImplantacao,
+        reunioesPorImplantacao: precosReuniao.reunioesPorImplantacao,
+        precoAvulsa: precosReuniao.precoAvulsa,
+      });
+      const row = await definirCobrancaReuniaoPreCadastro({ id: reuniaoAlvo.id, ...cobranca });
+      await registrarAuditoria(
+        { id: adminProfile?.id, email: adminProfile?.email },
+        {
+          acao: 'PRE_CADASTRO_ASAAS_REUNIAO',
+          entidade: 'admin_pre_cadastros',
+          entidade_id: row.id,
+          valores_anteriores: {
+            cobranca_reuniao_tipo: reuniaoAlvo.cobranca_reuniao_tipo ?? null,
+            reunioes_contratadas: reuniaoAlvo.reunioes_contratadas ?? 0,
+            valor_reuniao: reuniaoAlvo.valor_reuniao ?? 0,
+            consultoria_horas_mes: reuniaoAlvo.consultoria_horas_mes ?? 0,
+          },
+          valores_novos: cobranca,
+        },
+      );
+      return row;
+    },
+    onSuccess: () => {
+      setReuniaoAlvo(null);
+      qc.invalidateQueries({ queryKey: ['admin_pre_cadastros'] });
+    },
+    onError: (err: Error) => {
+      Alert.alert('Não foi possível gravar', err.message || 'Erro ao definir a cobrança de reuniões.');
+    },
+  });
+
+  function abrirReuniao(item: AdminPreCadastroRow) {
+    const tipo =
+      item.cobranca_reuniao_tipo === 'implantacao' ||
+      item.cobranca_reuniao_tipo === 'avulsa' ||
+      item.cobranca_reuniao_tipo === 'consultoria'
+        ? item.cobranca_reuniao_tipo
+        : 'nenhuma';
+    setTipoReuniaoEdicao(tipo);
+    setQtdAvulsaEdicao(tipo === 'avulsa' ? Math.max(1, Number(item.reunioes_contratadas) || 1) : 1);
+    setReuniaoAlvo(item);
+  }
 
   function confirmarExclusao(item: AdminPreCadastroRow) {
     const nome = item.nome_fantasia || item.razao_social || item.nome_dono || item.email;
@@ -675,7 +856,8 @@ export default function PreCadastroAsaasScreen() {
           item.ecommerce_lojas > 0 ||
           item.conciliacao_contas > 0 ||
           (item.tef_maquininhas ?? 0) > 0 ||
-          item.somente_anual) && (
+          item.somente_anual ||
+          rotuloReuniaoConvite(item)) && (
           <Text style={styles.cardExtras}>
             {[
               usuariosCard > 0
@@ -689,6 +871,7 @@ export default function PreCadastroAsaasScreen() {
               item.conciliacao_contas > 0 ? `${item.conciliacao_contas} conciliação` : null,
               (item.tef_maquininhas ?? 0) > 0 ? `${item.tef_maquininhas} TEF` : null,
               item.somente_anual ? 'Só anual' : null,
+              rotuloReuniaoConvite(item),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -710,6 +893,14 @@ export default function PreCadastroAsaasScreen() {
               style={({ pressed }) => [styles.actionBtnGhost, { opacity: pressed ? 0.85 : 1 }]}>
               <FontAwesome name="external-link" size={13} color={theme.textMuted} />
               <Text style={[styles.actionBtnText, { color: theme.textMuted }]}>Abrir</Text>
+            </Pressable>
+          ) : null}
+          {canManageBilling && conviteExcluivel(item.status) ? (
+            <Pressable
+              onPress={() => abrirReuniao(item)}
+              style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.85 : 1 }]}>
+              <FontAwesome name="calendar" size={13} color={theme.cadastroAction} />
+              <Text style={styles.actionBtnText}>Contratação</Text>
             </Pressable>
           ) : null}
           {canManageBilling && conviteExcluivel(item.status) ? (
@@ -1025,6 +1216,22 @@ export default function PreCadastroAsaasScreen() {
               </View>
 
               <View style={styles.modalBlock}>
+                <SectionLabel>Contratação extra</SectionLabel>
+                <Text style={{ color: theme.textMuted, fontSize: 13 }}>
+                  Cobrança única, separada da mensalidade. Implantação, reuniões avulsas ou consultoria.
+                </Text>
+                <EscolhaPagamentoReuniao
+                  tipo={tipoReuniaoNovo}
+                  onTipo={setTipoReuniaoNovo}
+                  quantidade={qtdAvulsaNovo}
+                  onQuantidade={setQtdAvulsaNovo}
+                  precoImplantacao={precosReuniao.precoImplantacao}
+                  reunioesPacote={precosReuniao.reunioesPorImplantacao}
+                  precoAvulsa={precosReuniao.precoAvulsa}
+                />
+              </View>
+
+              <View style={styles.modalBlock}>
                 <SectionLabel>Valores</SectionLabel>
                 {!quote ? (
                   <Text style={{ color: theme.textMuted }}>Selecione o módulo para ver a cotação.</Text>
@@ -1109,6 +1316,52 @@ export default function PreCadastroAsaasScreen() {
                   style={{ flex: 1 }}
                 />
               )}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={reuniaoAlvo != null} animationType="fade" transparent onRequestClose={() => setReuniaoAlvo(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxWidth: 520 }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>Contratação extra</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 13 }} numberOfLines={2}>
+                  {reuniaoAlvo?.razao_social || reuniaoAlvo?.nome_fantasia || reuniaoAlvo?.nome_dono || reuniaoAlvo?.email}
+                </Text>
+              </View>
+              <Pressable
+                hitSlop={10}
+                onPress={() => setReuniaoAlvo(null)}
+                style={styles.closeBtn}
+                accessibilityLabel="Fechar">
+                <FontAwesome name="times" size={16} color={theme.textMuted} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+              <EscolhaPagamentoReuniao
+                tipo={tipoReuniaoEdicao}
+                onTipo={setTipoReuniaoEdicao}
+                quantidade={qtdAvulsaEdicao}
+                onQuantidade={setQtdAvulsaEdicao}
+                precoImplantacao={precosReuniao.precoImplantacao}
+                reunioesPacote={precosReuniao.reunioesPorImplantacao}
+                precoAvulsa={precosReuniao.precoAvulsa}
+              />
+            </ScrollView>
+            <View style={styles.modalFooter}>
+              <Pressable
+                onPress={() => setReuniaoAlvo(null)}
+                style={({ pressed }) => [styles.cancelBtn, { opacity: pressed ? 0.85 : 1, borderColor: theme.border }]}>
+                <Text style={{ color: theme.textMuted, fontWeight: '700' }}>Cancelar</Text>
+              </Pressable>
+              <PrimaryButton
+                label={reuniaoMutation.isPending ? 'Salvando…' : 'Salvar'}
+                loading={reuniaoMutation.isPending}
+                onPress={() => reuniaoMutation.mutate()}
+                style={{ flex: 1 }}
+              />
             </View>
           </View>
         </View>
