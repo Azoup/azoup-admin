@@ -237,7 +237,13 @@ export default function ClientsListScreen() {
                       ) : null}
                       <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                         Reuniões: {rotuloSaldoReunioes(item)}
-                        {item.implantacao_contratada === true ? ' · Implantação ok' : ''}
+                        {item.implantacao_contratada === true ? ' · Implantação contratada' : ''}
+                        {(Number(item.reunioes_avulsas_contratadas) || 0) > 0
+                          ? ` · ${Math.floor(Number(item.reunioes_avulsas_contratadas))} avulsas`
+                          : ''}
+                        {item.consultoria_contratada === true
+                          ? ` · Consultoria ${Math.max(0, Math.floor(Number(item.consultoria_horas_mes) || 0))}h`
+                          : ''}
                       </Text>
                       {servicos.length ? (
                         <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>

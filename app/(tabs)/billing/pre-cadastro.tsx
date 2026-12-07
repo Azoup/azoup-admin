@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { EscolhaPagamentoExtra } from '@/components/billing/EscolhaPagamentoExtra';
 import { BackLink } from '@/components/ui/BackLink';
 import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
@@ -22,7 +23,7 @@ import { FormSelect } from '@/components/ui/FormSelect';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Text } from '@/components/Themed';
-import { HORAS_CONSULTORIA_MES, PRECO_CONSULTORIA } from '@/src/constants/implantacao-reunioes';
+import { HORAS_CONSULTORIA_MES } from '@/src/constants/implantacao-reunioes';
 import { useAdminAuth } from '@/src/contexts/AdminAuthContext';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { registrarAuditoria } from '@/src/services/audit';
@@ -213,89 +214,6 @@ function rotuloLinkPagamento(link: LinkPagamentoExtra): string {
   }
   const quantidade = Math.max(1, Math.floor(Number(link.quantidade) || 1));
   return `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} · ${valor}`;
-}
-
-function EscolhaPagamentoReuniao({
-  tipo,
-  onTipo,
-  quantidade,
-  onQuantidade,
-  precoImplantacao,
-  reunioesPacote,
-  precoAvulsa,
-}: {
-  tipo: TipoCobrancaReuniaoConvite;
-  onTipo: (next: TipoCobrancaReuniaoConvite) => void;
-  quantidade: number;
-  onQuantidade: (next: number) => void;
-  precoImplantacao: number;
-  reunioesPacote: number;
-  precoAvulsa: number;
-}) {
-  const { theme } = useTheme();
-  const cobranca = montarCobrancaReuniaoConvite({
-    tipo,
-    quantidadeAvulsa: quantidade,
-    precoImplantacao,
-    reunioesPorImplantacao: reunioesPacote,
-    precoAvulsa,
-  });
-  const opcoes: Array<{ id: TipoCobrancaReuniaoConvite; titulo: string; detalhe: string }> = [
-    {
-      id: 'implantacao',
-      titulo: `Implantação · ${formatBRLFromReais(precoImplantacao)}`,
-      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal.`,
-    },
-    {
-      id: 'avulsa',
-      titulo: `Reuniões avulsas · ${formatBRLFromReais(precoAvulsa)} cada`,
-      detalhe: 'A quantidade multiplica o valor de uma reunião.',
-    },
-    {
-      id: 'consultoria',
-      titulo: `Consultoria · ${formatBRLFromReais(PRECO_CONSULTORIA)}`,
-      detalhe: `${HORAS_CONSULTORIA_MES} horas por mês. Pagamento único, sem parcela e sem mensalidade. Para mais horas, outro link.`,
-    },
-  ];
-
-  return (
-    <View style={{ gap: 10 }}>
-      {opcoes.map((opcao) => {
-        const ativa = tipo === opcao.id;
-        return (
-          <Pressable
-            key={opcao.id}
-            accessibilityRole="button"
-            onPress={() => onTipo(opcao.id)}
-            style={{
-              gap: 4,
-              padding: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: ativa ? theme.cadastroAction : theme.border,
-              backgroundColor: ativa ? `${theme.cadastroAction}14` : theme.surface,
-            }}>
-            <Text style={{ fontWeight: '800', color: theme.headerText }}>{opcao.titulo}</Text>
-            <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>{opcao.detalhe}</Text>
-          </Pressable>
-        );
-      })}
-      {tipo === 'avulsa' ? (
-        <View style={{ gap: 8, paddingTop: 4 }}>
-          <Text style={{ fontWeight: '700', color: theme.headerText }}>Quantidade</Text>
-          <QtyStepper value={Math.max(1, quantidade)} onChange={onQuantidade} min={1} />
-          <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-            {cobranca.reunioes_contratadas} × {formatBRLFromReais(precoAvulsa)} = {formatBRLFromReais(cobranca.valor_reuniao)}
-          </Text>
-        </View>
-      ) : null}
-      {tipo !== 'nenhuma' ? (
-        <Text style={{ fontWeight: '800', color: theme.headerText }}>
-          Cobrança única: {formatBRLFromReais(cobranca.valor_reuniao)}
-        </Text>
-      ) : null}
-    </View>
-  );
 }
 
 function SectionLabel({ children }: { children: string }) {
@@ -1335,7 +1253,7 @@ export default function PreCadastroAsaasScreen() {
               <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
                 Este link não entra no convite da assinatura. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada geração cria um link novo.
               </Text>
-              <EscolhaPagamentoReuniao
+              <EscolhaPagamentoExtra
                 tipo={tipoPagamento}
                 onTipo={setTipoPagamento}
                 quantidade={qtdAvulsaPagamento}

@@ -10,9 +10,11 @@ import { supabase } from '@/src/lib/supabase';
 import type { ClienteAzoupRow } from '@/src/types/azoup';
 import {
   baixarCreditoReuniaoViaFunction,
+  confirmarLinkPagamentoClienteViaFunction,
   confirmarPagamentoReuniaoViaFunction,
   criarCobrancaImplantacaoViaFunction,
   criarCobrancaReuniaoAvulsaViaFunction,
+  criarLinkPagamentoClienteViaFunction,
   criarLinkPagamentoExtraViaFunction,
   definirTemReuniaoViaFunction,
 } from '@/src/services/stripe-admin-api';
@@ -107,6 +109,88 @@ export async function criarLinkPagamentoExtra(params: {
     quantidade: params.quantidade,
     updated_by_admin: params.adminEmail ?? null,
   });
+}
+
+export type LinkPagamentoCliente = {
+  id: string;
+  cliente_id: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  quantidade: number;
+  valor: number;
+  consultoria_horas_mes?: number | null;
+  asaas_payment_id?: string | null;
+  invoice_url?: string | null;
+  bank_slip_url?: string | null;
+  status?: string | null;
+  confirmado_em?: string | null;
+  criado_em?: string | null;
+};
+
+export function linkPagamentoClienteConfirmado(link: Pick<LinkPagamentoCliente, 'confirmado_em'>): boolean {
+  return `${link.confirmado_em ?? ''}`.trim().length > 0;
+}
+
+export function rotuloContratacoesCliente(cliente?: ClienteAzoupRow | null): {
+  implantacao: string;
+  avulsa: string;
+  consultoria: string;
+} {
+  const avulsas = Math.max(0, Math.floor(Number(cliente?.reunioes_avulsas_contratadas) || 0));
+  const horas = Math.max(0, Math.floor(Number(cliente?.consultoria_horas_mes) || 0));
+  const contratos = Math.max(0, Math.floor(Number(cliente?.consultoria_contratos) || 0));
+  return {
+    implantacao: cliente?.implantacao_contratada === true ? 'Contratada' : 'Não contratada',
+    avulsa:
+      avulsas > 0
+        ? `Contratou ${avulsas} ${avulsas === 1 ? 'reunião' : 'reuniões'}`
+        : 'Não contratou',
+    consultoria:
+      cliente?.consultoria_contratada === true
+        ? `Contratada · ${contratos || 1} ${(contratos || 1) === 1 ? 'contrato' : 'contratos'} · ${horas || HORAS_CONSULTORIA_MES}h`
+        : 'Não contratada',
+  };
+}
+
+export async function listarLinksPagamentoCliente(clienteId: string): Promise<LinkPagamentoCliente[]> {
+  const { data, error } = await supabase
+    .from('admin_cliente_links_pagamento')
+    .select(
+      'id,cliente_id,tipo,quantidade,valor,consultoria_horas_mes,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em',
+    )
+    .eq('cliente_id', clienteId)
+    .order('criado_em', { ascending: false });
+  if (error) {
+    if (/admin_cliente_links_pagamento|schema cache|does not exist/i.test(error.message)) return [];
+    throw new Error(error.message);
+  }
+  return (data ?? []) as LinkPagamentoCliente[];
+}
+
+export async function criarLinkPagamentoCliente(params: {
+  clienteId: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  quantidade?: number;
+  adminEmail?: string | null;
+}) {
+  return criarLinkPagamentoClienteViaFunction({
+    cliente_id: params.clienteId,
+    tipo: params.tipo,
+    quantidade: params.quantidade,
+    updated_by_admin: params.adminEmail ?? null,
+  });
+}
+
+export async function confirmarLinkPagamentoCliente(params: {
+  clienteId: string;
+  linkId: string;
+  adminEmail?: string | null;
+}) {
+  const res = await confirmarLinkPagamentoClienteViaFunction({
+    cliente_id: params.clienteId,
+    link_id: params.linkId,
+    updated_by_admin: params.adminEmail ?? null,
+  });
+  return res.cliente as ClienteAzoupRow;
 }
 
 export async function confirmarPagamentoReuniao(params: {

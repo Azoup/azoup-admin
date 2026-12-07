@@ -420,6 +420,35 @@ export async function criarLinkPagamentoExtraViaFunction(payload: {
   }>('criar_link_pagamento_extra', payload);
 }
 
+export async function criarLinkPagamentoClienteViaFunction(payload: {
+  cliente_id: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  quantidade?: number;
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{
+    id: string | null;
+    payment_id: string;
+    invoice_url: string | null;
+    bank_slip_url: string | null;
+    status: string | null;
+    tipo: 'implantacao' | 'avulsa' | 'consultoria';
+    quantidade: number;
+    valor: number;
+    consultoria_horas_mes: number;
+    liberado: boolean;
+    cliente: Record<string, unknown>;
+  }>('criar_link_pagamento_cliente', payload);
+}
+
+export async function confirmarLinkPagamentoClienteViaFunction(payload: {
+  cliente_id: string;
+  link_id: string;
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{ cliente: Record<string, unknown>; liberado: boolean }>('confirmar_link_pagamento_cliente', payload);
+}
+
 export async function confirmarPagamentoReuniaoViaFunction(payload: {
   cliente_id: string;
   payment_id: string;

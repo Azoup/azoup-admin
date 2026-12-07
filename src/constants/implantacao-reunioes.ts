@@ -9,6 +9,7 @@ export const HORAS_CONSULTORIA_MES = 24;
 export type MotivoCreditoReuniao =
   | 'implantacao'
   | 'avulsa'
+  | 'consultoria'
   | 'baixa_manual'
   | 'ajuste_admin'
   | 'liberacao_pagamento';

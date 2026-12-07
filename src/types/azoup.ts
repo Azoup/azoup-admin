@@ -51,6 +51,13 @@ export interface ClienteAzoupRow {
   implantacao_contratada?: boolean | null;
   implantacao_asaas_payment_id?: string | null;
   reuniao_avulsa_asaas_payment_id?: string | null;
+  /** Total de reuniões avulsas pagas. Não é o saldo restante. */
+  reunioes_avulsas_contratadas?: number | null;
+  consultoria_contratada?: boolean | null;
+  /** Horas somadas dos pacotes pagos. Cada pacote soma 24. */
+  consultoria_horas_mes?: number | null;
+  consultoria_contratos?: number | null;
+  consultoria_asaas_payment_id?: string | null;
   aceitou_termos?: boolean | null;
   aceitou_termos_em?: string | null;
   empresas_extra?: number | null;

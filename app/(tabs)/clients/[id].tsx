@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import { EscolhaPagamentoExtra } from '@/components/billing/EscolhaPagamentoExtra';
 
 import { FormCheckbox } from '@/components/ui/FormCheckbox';
 import { FormField } from '@/components/ui/FormField';
@@ -32,20 +34,24 @@ import {
 } from '@/src/services/repos/congelamento-repo';
 import { carregarAcompanhamentoClientes } from '@/src/services/repos/acompanhamento-repo';
 import { buscarEnvioDigisac } from '@/src/services/repos/digisac-boas-vindas-repo';
+import { obterBillingSettings } from '@/src/services/repos/billing-repo';
 import {
   baixarUmaReuniao,
   atualizarTemReuniaoCliente,
+  confirmarLinkPagamentoCliente,
   confirmarPagamentoReuniao,
-  criarCobrancaImplantacao,
-  criarCobrancaReuniaoAvulsa,
+  criarLinkPagamentoCliente,
+  linkPagamentoClienteConfirmado,
   listarHistoricoCreditosReuniao,
+  listarLinksPagamentoCliente,
+  montarCobrancaReuniaoConvite,
+  precosImplantacaoDeSettings,
+  rotuloContratacoesCliente,
   rotuloSaldoReunioes,
+  type LinkPagamentoCliente,
+  type TipoCobrancaReuniaoConvite,
 } from '@/src/services/repos/implantacao-reunioes-repo';
-import {
-  PRECO_IMPLANTACAO_DEFAULT,
-  PRECO_REUNIAO_AVULSA_DEFAULT,
-  REUNIOES_POR_IMPLANTACAO_DEFAULT,
-} from '@/src/constants/implantacao-reunioes';
+import { HORAS_CONSULTORIA_MES, PRECO_CONSULTORIA } from '@/src/constants/implantacao-reunioes';
 import {
   gerarCobrancaPdfViaFunction,
   obterAssinaturaStripe,
@@ -150,6 +156,19 @@ export default function ClientDetailScreen() {
     enabled: Boolean(id),
   });
 
+  const linksClienteQ = useQuery({
+    queryKey: ['admin_cliente_links_pagamento', id],
+    queryFn: () => listarLinksPagamentoCliente(id),
+    enabled: Boolean(id),
+  });
+
+  const settingsBillingQ = useQuery({
+    queryKey: ['admin_billing_settings'],
+    queryFn: obterBillingSettings,
+    staleTime: 5 * 60_000,
+  });
+  const precosReuniao = useMemo(() => precosImplantacaoDeSettings(settingsBillingQ.data), [settingsBillingQ.data]);
+
   const clienteAsaas = isClienteAsaas(data);
   const assinaturaAvulso = isAssinaturaAvulso(data?.assinatura);
 
@@ -192,6 +211,10 @@ export default function ClientDetailScreen() {
   const [reuniaoErro, setReuniaoErro] = useState<string | null>(null);
   const [cobrancaReuniaoUrl, setCobrancaReuniaoUrl] = useState<string | null>(null);
   const [mensagemAberta, setMensagemAberta] = useState(false);
+  const [pagamentoAberto, setPagamentoAberto] = useState(false);
+  const [tipoPagamento, setTipoPagamento] = useState<TipoCobrancaReuniaoConvite>('implantacao');
+  const [qtdAvulsaPagamento, setQtdAvulsaPagamento] = useState(1);
+  const [linkPagamentoGerado, setLinkPagamentoGerado] = useState<string | null>(null);
 
   useEffect(() => {
     setLimU('');
@@ -204,6 +227,8 @@ export default function ClientDetailScreen() {
     setCobrancaPdfErro(null);
     setCopiaHint(null);
     setMensagemAberta(false);
+    setPagamentoAberto(false);
+    setLinkPagamentoGerado(null);
     setAba('cliente');
   }, [id]);
 
@@ -308,44 +333,75 @@ export default function ClientDetailScreen() {
     onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao baixar crédito'),
   });
 
-  const cobrancaImplantacaoMutation = useMutation({
+  const novoPagamentoMutation = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('Cliente inválido');
-      return criarCobrancaImplantacao({ clienteId: id, adminEmail: adminProfile?.email ?? null });
+      const cobranca = montarCobrancaReuniaoConvite({
+        tipo: tipoPagamento,
+        quantidadeAvulsa: qtdAvulsaPagamento,
+        precoImplantacao: precosReuniao.precoImplantacao,
+        reunioesPorImplantacao: precosReuniao.reunioesPorImplantacao,
+        precoAvulsa: precosReuniao.precoAvulsa,
+      });
+      return criarLinkPagamentoCliente({
+        clienteId: id,
+        tipo: tipoPagamento,
+        quantidade: tipoPagamento === 'avulsa' ? cobranca.reunioes_contratadas : 1,
+        adminEmail: adminProfile?.email ?? null,
+      });
     },
     onSuccess: async (res) => {
       setReuniaoErro(null);
-      const url = `${res.bank_slip_url ?? res.invoice_url ?? ''}`.trim() || null;
+      const url = `${res.invoice_url ?? res.bank_slip_url ?? ''}`.trim() || null;
+      setLinkPagamentoGerado(url);
       setCobrancaReuniaoUrl(url);
       setReuniaoMsg(
-        url
-          ? `Cobrança de implantação (${formatBRLFromReais(res.value)}) gerada. Abra o boleto/link abaixo.`
-          : `Cobrança de implantação gerada (${res.payment_id}). Status: ${res.status}.`,
+        res.liberado
+          ? 'Pagamento já confirmado. A ficha foi atualizada.'
+          : 'Link gerado, separado da mensalidade. A ficha marca a contratação depois da confirmação do pagamento.',
+      );
+      await registrarAuditoria(
+        { id: adminProfile?.id, email: adminProfile?.email },
+        {
+          acao: 'CLIENTE_LINK_PAGAMENTO',
+          entidade: 'admin_cliente_links_pagamento',
+          entidade_id: res.id ?? id,
+          valores_anteriores: {},
+          valores_novos: {
+            tipo: res.tipo,
+            quantidade: res.quantidade,
+            valor: res.valor,
+            payment_id: res.payment_id,
+          },
+        },
       );
       await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_links_pagamento', id] });
       await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
     },
-    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar cobrança'),
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar link'),
   });
 
-  const cobrancaAvulsaMutation = useMutation({
-    mutationFn: async () => {
+  const confirmarLinkMutation = useMutation({
+    mutationFn: async (linkId: string) => {
       if (!id) throw new Error('Cliente inválido');
-      return criarCobrancaReuniaoAvulsa({ clienteId: id, adminEmail: adminProfile?.email ?? null });
+      return confirmarLinkPagamentoCliente({
+        clienteId: id,
+        linkId,
+        adminEmail: adminProfile?.email ?? null,
+      });
     },
-    onSuccess: async (res) => {
+    onSuccess: async () => {
       setReuniaoErro(null);
-      const url = `${res.bank_slip_url ?? res.invoice_url ?? ''}`.trim() || null;
-      setCobrancaReuniaoUrl(url);
-      setReuniaoMsg(
-        url
-          ? `Cobrança de reunião avulsa (${formatBRLFromReais(res.value)}) gerada.`
-          : `Cobrança avulsa gerada (${res.payment_id}). Status: ${res.status}.`,
-      );
+      setReuniaoMsg('Pagamento confirmado. A contratação foi marcada na ficha.');
       await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+      await qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_links_pagamento', id] });
       await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+      await qc.invalidateQueries({ queryKey: ['acompanhamento_clientes'] });
     },
-    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar cobrança'),
+    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao confirmar pagamento'),
   });
 
   const confirmarPagamentoMutation = useMutation({
@@ -537,6 +593,20 @@ export default function ClientDetailScreen() {
       : metricas?.ultimo_acesso_fonte === 'atividade'
         ? 'atividade no ERP'
         : null;
+  const contratacoes = rotuloContratacoesCliente(data);
+  const linksPagamento = linksClienteQ.data ?? [];
+  const paymentTemLink = (paymentId: string) =>
+    linksPagamento.some((link) => `${link.asaas_payment_id ?? ''}`.trim() === paymentId);
+  const implantacaoPendente =
+    `${data.implantacao_asaas_payment_id ?? ''}`.trim() &&
+    data.implantacao_contratada !== true &&
+    !paymentTemLink(`${data.implantacao_asaas_payment_id ?? ''}`.trim());
+  const avulsaPendente =
+    `${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim() &&
+    !paymentTemLink(`${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim()) &&
+    !(creditosReuniaoQ.data ?? []).some(
+      (item) => `${item.asaas_payment_id ?? ''}`.trim() === `${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim(),
+    );
 
   return (
     <Screen scroll>
@@ -705,11 +775,12 @@ export default function ClientDetailScreen() {
       </ScreenCard>
 
       <ScreenCard>
-        <SectionTitle>Implantação / reuniões</SectionTitle>
+        <SectionTitle>Implantação, reuniões e consultoria</SectionTitle>
         <Text style={{ color: theme.textMuted, fontSize: 13, marginBottom: 8 }}>
-          Valor único (não entra no mensal): implantação {formatBRLFromReais(PRECO_IMPLANTACAO_DEFAULT)} (
-          {REUNIOES_POR_IMPLANTACAO_DEFAULT} reuniões) · avulsa {formatBRLFromReais(PRECO_REUNIAO_AVULSA_DEFAULT)}.
-          Só quem tem reunião aparece em Acompanhamento, Pendências e Agendamentos.
+          Cobrança única, fora da mensalidade: implantação {formatBRLFromReais(precosReuniao.precoImplantacao)} (
+          {precosReuniao.reunioesPorImplantacao} reuniões) · avulsa {formatBRLFromReais(precosReuniao.precoAvulsa)} cada ·
+          consultoria {formatBRLFromReais(PRECO_CONSULTORIA)} ({HORAS_CONSULTORIA_MES}h/mês, sem parcela). Quem tem reunião
+          aparece em Acompanhamento, Pendências e Agendamentos.
         </Text>
         {canEditLimits ? (
           <FormCheckbox
@@ -721,54 +792,67 @@ export default function ClientDetailScreen() {
         ) : (
           <Meta label="Tem reunião" value={data.tem_reuniao === true ? 'Sim' : 'Não'} />
         )}
-        <Meta label="Implantação contratada" value={data.implantacao_contratada === true ? 'Sim' : 'Não'} />
+        <Meta label="Implantação" value={contratacoes.implantacao} />
+        <Meta label="Reunião avulsa" value={contratacoes.avulsa} />
+        <Meta label="Consultoria" value={contratacoes.consultoria} />
         <Meta label="Saldo de reuniões" value={rotuloSaldoReunioes(data)} />
-        {`${data.implantacao_asaas_payment_id ?? ''}`.trim() ? (
-          <Meta label="Payment implantação" value={`${data.implantacao_asaas_payment_id}`} />
-        ) : null}
-        {`${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim() ? (
-          <Meta label="Payment avulsa" value={`${data.reuniao_avulsa_asaas_payment_id}`} />
+        {linksPagamento.length > 0 ? (
+          <View style={{ gap: 8, marginTop: 8 }}>
+            <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 13 }}>Links de pagamento</Text>
+            {linksPagamento.map((link) => {
+              const pago = linkPagamentoClienteConfirmado(link);
+              const url = `${link.invoice_url ?? link.bank_slip_url ?? ''}`.trim();
+              return (
+                <View key={link.id} style={{ gap: 4 }}>
+                  <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
+                    {rotuloLinkCliente(link)} · {pago ? 'Pago' : 'Aguardando pagamento'}
+                  </Text>
+                  {url ? (
+                    <Pressable onPress={() => void Linking.openURL(url)}>
+                      <Text style={{ color: theme.cadastroAction, fontWeight: '700', fontSize: 13 }}>Abrir link</Text>
+                    </Pressable>
+                  ) : null}
+                  {canEditLimits && !pago ? (
+                    <SecondaryButton
+                      label={confirmarLinkMutation.isPending ? 'Confirmando…' : 'Confirmar pagamento'}
+                      disabled={confirmarLinkMutation.isPending}
+                      onPress={() => confirmarLinkMutation.mutate(link.id)}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
         ) : null}
         {canEditLimits ? (
           <View style={{ gap: 8, marginTop: 8 }}>
-            {!data.implantacao_contratada ? (
-              <PrimaryButton
-                label={
-                  cobrancaImplantacaoMutation.isPending
-                    ? 'Gerando…'
-                    : `Gerar cobrança implantação (${formatBRLFromReais(PRECO_IMPLANTACAO_DEFAULT)})`
-                }
-                loading={cobrancaImplantacaoMutation.isPending}
-                onPress={() => cobrancaImplantacaoMutation.mutate()}
-              />
-            ) : null}
-            <SecondaryButton
-              label={
-                cobrancaAvulsaMutation.isPending
-                  ? 'Gerando…'
-                  : `Gerar reunião avulsa (${formatBRLFromReais(PRECO_REUNIAO_AVULSA_DEFAULT)})`
-              }
-              loading={cobrancaAvulsaMutation.isPending}
-              onPress={() => cobrancaAvulsaMutation.mutate()}
+            <PrimaryButton
+              label="Novo pagamento"
+              onPress={() => {
+                setTipoPagamento(data.implantacao_contratada ? 'avulsa' : 'implantacao');
+                setQtdAvulsaPagamento(1);
+                setLinkPagamentoGerado(null);
+                setPagamentoAberto(true);
+              }}
             />
             {!data.reunioes_ilimitadas ? (
               <SecondaryButton
                 label={baixarReuniaoMutation.isPending ? 'Baixando…' : 'Baixar 1 reunião do saldo'}
-                loading={baixarReuniaoMutation.isPending}
+                disabled={baixarReuniaoMutation.isPending}
                 onPress={() => baixarReuniaoMutation.mutate()}
               />
             ) : null}
-            {`${data.implantacao_asaas_payment_id ?? ''}`.trim() && !data.implantacao_contratada ? (
+            {implantacaoPendente ? (
               <SecondaryButton
                 label={confirmarPagamentoMutation.isPending ? 'Confirmando…' : 'Confirmar pagamento implantação'}
-                loading={confirmarPagamentoMutation.isPending}
+                disabled={confirmarPagamentoMutation.isPending}
                 onPress={() => confirmarPagamentoMutation.mutate('implantacao')}
               />
             ) : null}
-            {`${data.reuniao_avulsa_asaas_payment_id ?? ''}`.trim() ? (
+            {avulsaPendente ? (
               <SecondaryButton
                 label={confirmarPagamentoMutation.isPending ? 'Confirmando…' : 'Confirmar pagamento avulsa'}
-                loading={confirmarPagamentoMutation.isPending}
+                disabled={confirmarPagamentoMutation.isPending}
                 onPress={() => confirmarPagamentoMutation.mutate('avulsa')}
               />
             ) : null}
@@ -786,7 +870,7 @@ export default function ClientDetailScreen() {
             <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 13 }}>Histórico de créditos</Text>
             {(creditosReuniaoQ.data ?? []).slice(0, 8).map((item) => (
               <Text key={item.id} style={{ color: theme.textMuted, fontSize: 12 }}>
-                {formatDateTimeBR(item.created_at)} · {item.delta > 0 ? `+${item.delta}` : item.delta} · {item.motivo}
+                {formatDateTimeBR(item.created_at)} · {rotuloMovimentoCredito(item)}
                 {item.admin_email ? ` · ${item.admin_email}` : ''}
               </Text>
             ))}
@@ -1163,6 +1247,69 @@ export default function ClientDetailScreen() {
       </ScreenCard>
       </>
       )}
+      <Modal visible={pagamentoAberto} animationType="fade" transparent onRequestClose={() => setPagamentoAberto(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(7, 21, 38, 0.55)', justifyContent: 'center', padding: 16 }}>
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 520,
+              alignSelf: 'center',
+              borderRadius: 18,
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surface,
+              padding: 18,
+              gap: 14,
+              maxHeight: '92%',
+            }}>
+            <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>Novo link de pagamento</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
+              Este link não entra na mensalidade. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada
+              geração cria um link novo. A ficha marca a contratação quando o pagamento for confirmado.
+            </Text>
+            <ScrollView contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+              <EscolhaPagamentoExtra
+                tipo={tipoPagamento}
+                onTipo={setTipoPagamento}
+                quantidade={qtdAvulsaPagamento}
+                onQuantidade={setQtdAvulsaPagamento}
+                precoImplantacao={precosReuniao.precoImplantacao}
+                reunioesPacote={precosReuniao.reunioesPorImplantacao}
+                precoAvulsa={precosReuniao.precoAvulsa}
+              />
+              {data.implantacao_contratada && tipoPagamento === 'implantacao' ? (
+                <Text style={{ color: theme.warning, fontWeight: '700' }}>Este cliente já contratou implantação.</Text>
+              ) : null}
+              {linkPagamentoGerado ? (
+                <Text selectable style={{ color: theme.cadastroAction, fontWeight: '700' }}>
+                  {linkPagamentoGerado}
+                </Text>
+              ) : null}
+              {reuniaoErro && pagamentoAberto ? <Text style={{ color: theme.error }}>{reuniaoErro}</Text> : null}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <SecondaryButton label="Fechar" onPress={() => setPagamentoAberto(false)} style={{ flex: 1 }} />
+              {linkPagamentoGerado ? (
+                <PrimaryButton
+                  label="Copiar link"
+                  onPress={() => void copiarTexto(linkPagamentoGerado).then((ok) => {
+                    setReuniaoMsg(ok ? 'Link copiado.' : 'Selecione o link e copie.');
+                  })}
+                  style={{ flex: 1 }}
+                />
+              ) : (
+                <PrimaryButton
+                  label={novoPagamentoMutation.isPending ? 'Gerando…' : 'Gerar link'}
+                  loading={novoPagamentoMutation.isPending}
+                  disabled={data.implantacao_contratada === true && tipoPagamento === 'implantacao'}
+                  onPress={() => novoPagamentoMutation.mutate()}
+                  style={{ flex: 1 }}
+                />
+              )}
+            </View>
+          </View>
+        </View>
+      </Modal>
       <EnviarMensagemProntaModal
         clienteId={data.id}
         clienteNome={nome}
@@ -1172,6 +1319,29 @@ export default function ClientDetailScreen() {
       />
     </Screen>
   );
+}
+
+function rotuloLinkCliente(link: LinkPagamentoCliente): string {
+  const valor = formatBRLFromReais(Number(link.valor) || 0);
+  if (link.tipo === 'implantacao') return `Implantação · ${valor}`;
+  if (link.tipo === 'consultoria') {
+    const horas = Math.max(0, Math.floor(Number(link.consultoria_horas_mes) || HORAS_CONSULTORIA_MES));
+    return `Consultoria · ${valor} · ${horas}h/mês`;
+  }
+  const quantidade = Math.max(1, Math.floor(Number(link.quantidade) || 1));
+  return `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} · ${valor}`;
+}
+
+function rotuloMovimentoCredito(item: {
+  delta: number;
+  motivo: string;
+  observacao?: string | null;
+}): string {
+  if (item.motivo === 'consultoria') return item.observacao?.trim() || 'Consultoria';
+  if (item.motivo === 'implantacao') return `Implantação +${item.delta}`;
+  if (item.motivo === 'avulsa') return `Reunião avulsa +${item.delta}`;
+  if (item.motivo === 'baixa_manual') return 'Baixa manual −1';
+  return `${item.delta > 0 ? `+${item.delta}` : item.delta} · ${item.motivo}`;
 }
 
 function Meta({ label, value }: { label: string; value: string }) {

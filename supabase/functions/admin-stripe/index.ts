@@ -2235,10 +2235,25 @@ serve(async (req) => {
       } as never);
     }
 
+    async function pagamentoJaLiberado(paymentId: string) {
+      const { data, error } = await supabaseAdmin
+        .from('admin_cliente_reuniao_creditos')
+        .select('id')
+        .eq('asaas_payment_id', paymentId)
+        .limit(1);
+      if (error) {
+        if (/admin_cliente_reuniao_creditos|schema cache|does not exist/i.test(error.message)) return false;
+        throw error;
+      }
+      return (data?.length ?? 0) > 0;
+    }
+
     async function liberarCreditoPagamento(params: {
       clienteId: string;
-      tipo: 'implantacao' | 'avulsa';
+      tipo: 'implantacao' | 'avulsa' | 'consultoria';
       paymentId: string;
+      quantidade?: number;
+      horas?: number;
       adminEmail?: string | null;
     }) {
       const precos = await obterPrecosReuniao();
@@ -2250,30 +2265,49 @@ serve(async (req) => {
       if (error) throw error;
       if (!cur) throw new Error('Cliente não encontrado.');
       const row = cur as Record<string, unknown>;
+      if (await pagamentoJaLiberado(params.paymentId)) {
+        return { cliente: row, liberado: false };
+      }
       const saldoAtual = Math.max(0, Math.floor(Number(row.reunioes_saldo) || 0));
-      const patch: Record<string, unknown> = {
-        tem_reuniao: true,
-        reunioes_ilimitadas: false,
-      };
+      const patch: Record<string, unknown> = {};
       let delta = 0;
       let motivo = 'liberacao_pagamento';
-      if (params.tipo === 'implantacao') {
-        if (row.implantacao_contratada === true && `${row.implantacao_asaas_payment_id ?? ''}` === params.paymentId) {
-          return { cliente: row, liberado: false };
-        }
-        delta = precos.qtd;
-        motivo = 'implantacao';
-        patch.implantacao_contratada = true;
-        patch.implantacao_asaas_payment_id = params.paymentId;
-        patch.reunioes_saldo = saldoAtual + delta;
+      let observacao = `Liberação ${params.tipo}`;
+      if (params.tipo === 'consultoria') {
+        const horas = Math.max(1, Math.floor(Number(params.horas) || 24));
+        const horasAtuais = Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0));
+        const contratos = Math.max(0, Math.floor(Number(row.consultoria_contratos) || 0));
+        motivo = 'consultoria';
+        observacao = `Consultoria · ${horas}h/mês`;
+        patch.consultoria_contratada = true;
+        patch.consultoria_horas_mes = horasAtuais + horas;
+        patch.consultoria_contratos = contratos + 1;
+        patch.consultoria_asaas_payment_id = params.paymentId;
       } else {
-        if (`${row.reuniao_avulsa_asaas_payment_id ?? ''}` === params.paymentId) {
-          return { cliente: row, liberado: false };
+        patch.tem_reuniao = true;
+        if (params.tipo === 'implantacao') {
+          if (row.implantacao_contratada === true) {
+            throw new Error('Este cliente já tem implantação contratada.');
+          }
+          delta = precos.qtd;
+          motivo = 'implantacao';
+          observacao = `Implantação · ${delta} reuniões`;
+          patch.implantacao_contratada = true;
+          patch.implantacao_asaas_payment_id = params.paymentId;
+        } else {
+          delta = Math.max(1, Math.floor(Number(params.quantidade) || 1));
+          motivo = 'avulsa';
+          observacao = `${delta} ${delta === 1 ? 'reunião avulsa' : 'reuniões avulsas'}`;
+          const compradas = Math.max(0, Math.floor(Number(row.reunioes_avulsas_contratadas) || 0));
+          patch.reuniao_avulsa_asaas_payment_id = params.paymentId;
+          patch.reunioes_avulsas_contratadas = compradas + delta;
         }
-        delta = 1;
-        motivo = 'avulsa';
-        patch.reuniao_avulsa_asaas_payment_id = params.paymentId;
-        patch.reunioes_saldo = saldoAtual + delta;
+        if (row.reunioes_ilimitadas === true) {
+          patch.reunioes_ilimitadas = true;
+        } else {
+          patch.reunioes_ilimitadas = false;
+          patch.reunioes_saldo = saldoAtual + delta;
+        }
       }
       const { data: upd, error: updErr } = await supabaseAdmin
         .from('clientes_azoup')
@@ -2281,14 +2315,19 @@ serve(async (req) => {
         .eq('id', params.clienteId)
         .select('*')
         .maybeSingle();
-      if (updErr) throw updErr;
+      if (updErr) {
+        if (/consultoria_|reunioes_avulsas_contratadas/i.test(updErr.message)) {
+          throw new Error('Colunas de consultoria ausentes. Rode supabase/sql/migration_cliente_consultoria.sql.');
+        }
+        throw updErr;
+      }
       await registrarCredito({
         clienteId: params.clienteId,
         delta,
         motivo,
         paymentId: params.paymentId,
         adminEmail: params.adminEmail,
-        observacao: `Liberação ${params.tipo}`,
+        observacao,
       });
       return { cliente: (upd as Record<string, unknown>) ?? row, liberado: true };
     }
@@ -2553,6 +2592,170 @@ serve(async (req) => {
       );
     }
 
+    if (body.op === 'criar_link_pagamento_cliente') {
+      if (!['owner', 'manager'].includes(`${adminRow.role}`)) {
+        return new Response(JSON.stringify({ error: 'Permissão negada' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
+      const tipoRaw = `${body.payload?.tipo ?? ''}`.trim();
+      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : tipoRaw === 'implantacao' ? 'implantacao' : '';
+      if (!clienteId || !tipo) throw new Error('Cliente ou tipo de pagamento inválido.');
+      const precos = await obterPrecosReuniao();
+      const quantidade = tipo === 'avulsa' ? Math.max(1, Math.floor(Number(body.payload?.quantidade) || 1)) : 1;
+      const PRECO_CONSULTORIA = 4320;
+      const HORAS_CONSULTORIA = 24;
+      let valor = 0;
+      let descricao = '';
+      let horas = 0;
+      if (tipo === 'implantacao') {
+        valor = precos.precoImplantacao;
+        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura.`;
+      } else if (tipo === 'avulsa') {
+        valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
+        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único, separado da assinatura.`;
+      } else {
+        valor = PRECO_CONSULTORIA;
+        horas = HORAS_CONSULTORIA;
+        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único, sem parcelamento e sem assinatura.`;
+      }
+      const { customerId, cliente } = await garantirCustomerAsaas(clienteId);
+      if (tipo === 'implantacao' && cliente.implantacao_contratada === true) {
+        throw new Error('Este cliente já tem implantação contratada.');
+      }
+      const due = new Date();
+      due.setDate(due.getDate() + 3);
+      const payment = await asaasRequest('POST', '/payments', {
+        customer: customerId,
+        billingType: 'UNDEFINED',
+        value: valor,
+        dueDate: due.toISOString().slice(0, 10),
+        description: descricao,
+        externalReference: `painel_${tipo}_${clienteId}_${Date.now()}`,
+      });
+      const paymentId = `${payment.id ?? ''}`.trim();
+      if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
+      const invoiceUrl = `${payment.invoiceUrl ?? ''}`.trim() || null;
+      const bankSlipUrl = `${payment.bankSlipUrl ?? ''}`.trim() || null;
+      const pago = asaasPago(payment.status);
+      const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
+      const { data: gravado, error: gravaErro } = await supabaseAdmin
+        .from('admin_cliente_links_pagamento')
+        .insert({
+          cliente_id: clienteId,
+          tipo,
+          quantidade,
+          valor,
+          consultoria_horas_mes: horas,
+          asaas_payment_id: paymentId,
+          invoice_url: invoiceUrl,
+          bank_slip_url: bankSlipUrl,
+          status: `${payment.status ?? ''}` || null,
+          confirmado_em: null,
+          criado_por_admin: adminEmail,
+        } as never)
+        .select('*')
+        .maybeSingle();
+      if (gravaErro) {
+        if (/admin_cliente_links_pagamento|schema cache|does not exist/i.test(gravaErro.message)) {
+          throw new Error('Tabela de links ausente. Rode supabase/sql/migration_cliente_consultoria.sql.');
+        }
+        throw gravaErro;
+      }
+      let clienteAtual = cliente;
+      let liberado = false;
+      if (pago) {
+        const lib = await liberarCreditoPagamento({
+          clienteId,
+          tipo,
+          paymentId,
+          quantidade,
+          horas,
+          adminEmail,
+        });
+        clienteAtual = lib.cliente;
+        liberado = lib.liberado;
+        if (gravado?.id) {
+          await supabaseAdmin
+            .from('admin_cliente_links_pagamento')
+            .update({ confirmado_em: new Date().toISOString() } as never)
+            .eq('id', gravado.id);
+        }
+      }
+      return new Response(
+        JSON.stringify({
+          id: gravado?.id ?? null,
+          payment_id: paymentId,
+          invoice_url: invoiceUrl,
+          bank_slip_url: bankSlipUrl,
+          status: payment.status ?? null,
+          tipo,
+          quantidade,
+          valor,
+          consultoria_horas_mes: horas,
+          liberado,
+          cliente: clienteAtual,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (body.op === 'confirmar_link_pagamento_cliente') {
+      if (!['owner', 'manager'].includes(`${adminRow.role}`)) {
+        return new Response(JSON.stringify({ error: 'Permissão negada' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
+      const linkId = `${body.payload?.link_id ?? ''}`.trim();
+      if (!clienteId || !linkId) throw new Error('Cliente ou link inválido.');
+      const { data: link, error: linkErro } = await supabaseAdmin
+        .from('admin_cliente_links_pagamento')
+        .select('*')
+        .eq('id', linkId)
+        .eq('cliente_id', clienteId)
+        .maybeSingle();
+      if (linkErro) throw linkErro;
+      if (!link) throw new Error('Link de pagamento não encontrado.');
+      const row = link as Record<string, unknown>;
+      const paymentId = `${row.asaas_payment_id ?? ''}`.trim();
+      if (!paymentId) throw new Error('Link sem pagamento no Asaas.');
+      const tipoRaw = `${row.tipo ?? ''}`.trim();
+      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
+      if (`${row.confirmado_em ?? ''}`.trim()) {
+        const { data: atual } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', clienteId).maybeSingle();
+        return new Response(JSON.stringify({ cliente: atual, liberado: false, link }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const payment = await asaasRequest('GET', `/payments/${encodeURIComponent(paymentId)}`);
+      if (!asaasPago(payment.status)) {
+        throw new Error(`Pagamento ainda não confirmado no Asaas (status: ${payment.status ?? '—'}).`);
+      }
+      const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
+      const lib = await liberarCreditoPagamento({
+        clienteId,
+        tipo,
+        paymentId,
+        quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
+        horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
+        adminEmail,
+      });
+      await supabaseAdmin
+        .from('admin_cliente_links_pagamento')
+        .update({
+          status: `${payment.status ?? ''}` || null,
+          confirmado_em: new Date().toISOString(),
+        } as never)
+        .eq('id', linkId);
+      return new Response(JSON.stringify({ cliente: lib.cliente, liberado: lib.liberado }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     if (body.op === 'confirmar_pagamento_reuniao') {
       if (!['owner', 'manager'].includes(`${adminRow.role}`)) {
         return new Response(JSON.stringify({ error: 'Permissão negada' }), {
@@ -2562,7 +2765,8 @@ serve(async (req) => {
       }
       const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
       const paymentId = `${body.payload?.payment_id ?? ''}`.trim();
-      const tipo = `${body.payload?.tipo ?? ''}`.trim() === 'avulsa' ? 'avulsa' : 'implantacao';
+      const tipoRaw = `${body.payload?.tipo ?? ''}`.trim();
+      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
       if (!clienteId || !paymentId) throw new Error('Cliente ou pagamento inválido.');
       const payment = await asaasRequest('GET', `/payments/${encodeURIComponent(paymentId)}`);
       if (!asaasPago(payment.status)) {
@@ -2572,6 +2776,8 @@ serve(async (req) => {
         clienteId,
         tipo,
         paymentId,
+        quantidade: Math.max(1, Math.floor(Number(body.payload?.quantidade) || 1)),
+        horas: Math.max(0, Math.floor(Number(body.payload?.horas) || 0)) || undefined,
         adminEmail: `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null,
       });
       return new Response(JSON.stringify({ cliente: lib.cliente, liberado: lib.liberado }), {
