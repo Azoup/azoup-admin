@@ -15,7 +15,7 @@
 
 ## Painel
 
-- Pré-cadastro → botão **Contratação** no convite (e a mesma escolha ao criar o link). Implantação, quantidade de avulsas ou consultoria (R$ 4.320 à vista, 24h/mês, sem parcela e sem mensalidade). A avulsa grava quantidade × preço unitário em `admin_pre_cadastros.valor_reuniao`. Não entra no mensal.
+- Pré-cadastro → botão **Novo pagamento** no card. Gera um link Asaas separado do convite da assinatura: implantação, reunião avulsa (quantidade × preço) ou consultoria (R$ 4.320 à vista, 24h/mês, sem parcela e sem mensalidade). Cada clique cria um link novo.
 - Ficha do cliente → bloco **Implantação / reuniões** (toggle, gerar cobrança, confirmar pagamento, baixar crédito).
 - Edge `admin-stripe`: ops `definir_tem_reuniao`, `baixar_credito_reuniao`, `criar_cobranca_implantacao`, `criar_cobranca_reuniao_avulsa`, `confirmar_pagamento_reuniao`.
 - Requer secret `ASAAS_API_KEY` (e opcional `ASAAS_ENV`) na function.

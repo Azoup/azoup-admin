@@ -71,10 +71,6 @@ function montarLinha(input: InserirPreCadastroInput): Record<string, unknown> {
     apuracao_pis_cofins: textoOuNulo(input.apuracao_pis_cofins),
     criado_por_admin: textoOuNulo(input.criado_por_admin),
     somente_anual: input.somente_anual === true,
-    cobranca_reuniao_tipo: input.cobranca_reuniao_tipo ?? null,
-    reunioes_contratadas: intNaoNegativo(input.reunioes_contratadas),
-    valor_reuniao: money(input.valor_reuniao),
-    consultoria_horas_mes: intNaoNegativo(input.consultoria_horas_mes),
   };
 
   if (avulso && `${input.modelo_cobranca ?? 'avulso'}`.toLowerCase() !== 'legado') {
@@ -126,6 +122,32 @@ async function resolverPlanoAvulsoId(): Promise<number | null> {
   if (error || !data) return null;
   const id = Number((data as { id?: number }).id);
   return Number.isFinite(id) ? id : null;
+}
+
+export type LinkPagamentoExtra = {
+  id: string;
+  pre_cadastro_id: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria' | string;
+  quantidade: number;
+  valor: number;
+  consultoria_horas_mes?: number | null;
+  invoice_url?: string | null;
+  bank_slip_url?: string | null;
+  status?: string | null;
+  criado_em?: string | null;
+};
+
+export async function listarLinksPagamentoExtra(): Promise<LinkPagamentoExtra[]> {
+  const { data, error } = await supabase
+    .from('admin_links_pagamento')
+    .select('id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,invoice_url,bank_slip_url,status,criado_em')
+    .order('criado_em', { ascending: false })
+    .limit(300);
+  if (error) {
+    if (/admin_links_pagamento|schema cache|does not exist/i.test(error.message)) return [];
+    throw new Error(error.message);
+  }
+  return (data ?? []) as LinkPagamentoExtra[];
 }
 
 export async function listarPreCadastros(limit = 50): Promise<AdminPreCadastroRow[]> {

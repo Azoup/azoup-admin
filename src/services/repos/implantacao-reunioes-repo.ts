@@ -13,6 +13,7 @@ import {
   confirmarPagamentoReuniaoViaFunction,
   criarCobrancaImplantacaoViaFunction,
   criarCobrancaReuniaoAvulsaViaFunction,
+  criarLinkPagamentoExtraViaFunction,
   definirTemReuniaoViaFunction,
 } from '@/src/services/stripe-admin-api';
 
@@ -90,6 +91,20 @@ export async function criarCobrancaReuniaoAvulsa(params: {
   return criarCobrancaReuniaoAvulsaViaFunction({
     cliente_id: params.clienteId,
     billing_type: params.billingType ?? 'BOLETO',
+    updated_by_admin: params.adminEmail ?? null,
+  });
+}
+
+export async function criarLinkPagamentoExtra(params: {
+  preCadastroId: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  quantidade?: number;
+  adminEmail?: string | null;
+}) {
+  return criarLinkPagamentoExtraViaFunction({
+    pre_cadastro_id: params.preCadastroId,
+    tipo: params.tipo,
+    quantidade: params.quantidade,
     updated_by_admin: params.adminEmail ?? null,
   });
 }

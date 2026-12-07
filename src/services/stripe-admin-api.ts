@@ -401,6 +401,25 @@ export async function criarCobrancaReuniaoAvulsaViaFunction(payload: {
   }>('criar_cobranca_reuniao_avulsa', payload);
 }
 
+export async function criarLinkPagamentoExtraViaFunction(payload: {
+  pre_cadastro_id: string;
+  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  quantidade?: number;
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{
+    id: string | null;
+    payment_id: string;
+    invoice_url: string | null;
+    bank_slip_url: string | null;
+    status: string | null;
+    tipo: 'implantacao' | 'avulsa' | 'consultoria';
+    quantidade: number;
+    valor: number;
+    consultoria_horas_mes: number;
+  }>('criar_link_pagamento_extra', payload);
+}
+
 export async function confirmarPagamentoReuniaoViaFunction(payload: {
   cliente_id: string;
   payment_id: string;
