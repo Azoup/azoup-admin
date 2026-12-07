@@ -463,8 +463,8 @@ export default function AgendamentosScreen() {
   });
 
   const clientesQ = useQuery({
-    queryKey: ['clientes_para_selecao', 'com_reuniao'],
-    queryFn: () => listarClientesParaSelecao({ apenasComReuniao: true }),
+    queryKey: ['clientes_para_selecao', 'todos'],
+    queryFn: () => listarClientesParaSelecao(),
     enabled: Boolean(vincularEvento),
   });
 

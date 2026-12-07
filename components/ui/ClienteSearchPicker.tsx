@@ -19,18 +19,26 @@ type Props = {
   mensagemListaVazia?: string;
 };
 
+function semAcento(valor: string): string {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 function nomeEmpresa(cliente: ClienteAzoupRow): string {
   return `${cliente.empresa_matriz_nome ?? ''}`.trim();
 }
 
 function filtrarPorTexto(clientes: ClienteAzoupRow[], q: string): ClienteAzoupRow[] {
-  const termo = q.trim().toLowerCase();
+  const termo = semAcento(q.trim());
   if (!termo) return clientes;
   return clientes.filter((c) => {
-    const blob = [rotuloCliente(c), nomeEmpresa(c), c.email, c.nome, c.telefone]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
+    const blob = semAcento(
+      [rotuloCliente(c), nomeEmpresa(c), c.email, c.nome, c.nome_fantasia, c.razao_social, c.telefone]
+        .filter(Boolean)
+        .join(' '),
+    );
     return blob.includes(termo);
   });
 }

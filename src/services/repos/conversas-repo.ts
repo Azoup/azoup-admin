@@ -161,24 +161,42 @@ async function anexarEmpresaCadastrada(clientes: ClienteAzoupRow[]): Promise<Cli
   }));
 }
 
+async function listarClientesPaginado(colunas: string, apenasComReuniao: boolean): Promise<ClienteAzoupRow[]> {
+  const PAGE = 1000;
+  const todos: ClienteAzoupRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let query = supabase
+      .from('clientes_azoup')
+      .select(colunas)
+      .order('nome', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (apenasComReuniao) query = query.eq('tem_reuniao', true);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    const pagina = (data ?? []) as ClienteAzoupRow[];
+    todos.push(...pagina);
+    if (pagina.length < PAGE) break;
+  }
+  return todos;
+}
+
 export async function listarClientesParaSelecao(opts?: {
   /** Só quem aparece em Acompanhamento / Pendências / Agendamentos. */
   apenasComReuniao?: boolean;
 }): Promise<ClienteAzoupRow[]> {
-  let query = supabase.from('clientes_azoup').select(CLIENTE_SELECT_COLS).order('nome', { ascending: true });
-  if (opts?.apenasComReuniao) query = query.eq('tem_reuniao', true);
-
-  const { data, error } = await query;
-  if (error && /tem_reuniao|reunioes_/i.test(error.message)) {
-    const legado = await supabase
-      .from('clientes_azoup')
-      .select(CLIENTE_SELECT_COLS_LEGADO)
-      .order('nome', { ascending: true });
-    if (legado.error) throw new Error(legado.error.message);
-    return anexarEmpresaCadastrada((legado.data ?? []) as ClienteAzoupRow[]);
+  const apenasComReuniao = opts?.apenasComReuniao === true;
+  try {
+    const data = await listarClientesPaginado(CLIENTE_SELECT_COLS, apenasComReuniao);
+    return anexarEmpresaCadastrada(data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : `${error}`;
+    if (/tem_reuniao|reunioes_/i.test(message)) {
+      const data = await listarClientesPaginado(CLIENTE_SELECT_COLS_LEGADO, false);
+      return anexarEmpresaCadastrada(data);
+    }
+    throw error instanceof Error ? error : new Error(message);
   }
-  if (error) throw new Error(error.message);
-  return anexarEmpresaCadastrada((data ?? []) as ClienteAzoupRow[]);
 }
 
 /** Clientes distintos que já possuem ao menos uma conversa registrada. */
