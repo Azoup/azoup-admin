@@ -2329,7 +2329,33 @@ serve(async (req) => {
         adminEmail: params.adminEmail,
         observacao,
       });
-      return { cliente: (upd as Record<string, unknown>) ?? row, liberado: true };
+      const clienteAtual = (upd as Record<string, unknown>) ?? row;
+      if (params.tipo !== 'consultoria' && row.tem_reuniao !== true) {
+        await dispararMensagemReuniao(params.clienteId);
+      }
+      return { cliente: clienteAtual, liberado: true };
+    }
+
+    async function dispararMensagemReuniao(clienteId: string) {
+      try {
+        const secret = Deno.env.get('DIGISAC_WEBHOOK_SECRET')?.trim() ?? '';
+        const base = `${Deno.env.get('SUPABASE_URL') ?? ''}`.trim().replace(/\/$/, '');
+        if (!secret || !base || !clienteId) return;
+        await fetch(`${base}/functions/v1/digisac-boas-vindas`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-webhook-secret': secret,
+          },
+          body: JSON.stringify({
+            type: 'REUNIAO',
+            table: 'clientes_azoup',
+            record: { id: clienteId },
+          }),
+        });
+      } catch (erro) {
+        console.error('[admin-stripe] mensagem reuniao', erro instanceof Error ? erro.message : erro);
+      }
     }
 
     if (body.op === 'definir_tem_reuniao') {
@@ -2342,6 +2368,12 @@ serve(async (req) => {
       const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
       if (!clienteId) throw new Error('Cliente inválido.');
       const tem = body.payload?.tem_reuniao === true;
+      const { data: antes } = await supabaseAdmin
+        .from('clientes_azoup')
+        .select('tem_reuniao')
+        .eq('id', clienteId)
+        .maybeSingle();
+      const jaTinha = (antes as { tem_reuniao?: boolean } | null)?.tem_reuniao === true;
       const { data, error } = await supabaseAdmin
         .from('clientes_azoup')
         .update({ tem_reuniao: tem } as never)
@@ -2355,6 +2387,7 @@ serve(async (req) => {
         throw error;
       }
       if (!data) throw new Error('Cliente não encontrado.');
+      if (tem && !jaTinha) await dispararMensagemReuniao(clienteId);
       return new Response(JSON.stringify({ cliente: data }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

@@ -306,6 +306,16 @@ async function promoverPrimeiroContato(supabase: SupabaseClient, clienteId: stri
 }
 
 async function enviar(supabase: SupabaseClient, clienteId: string, empresa: string) {
+  const { data: flag, error: flagErr } = await supabase
+    .from('clientes_azoup')
+    .select('tem_reuniao')
+    .eq('id', clienteId)
+    .maybeSingle();
+  if (flagErr) throw new Error(flagErr.message);
+  if ((flag as { tem_reuniao?: boolean | null } | null)?.tem_reuniao !== true) {
+    return { ok: true, skipped: 'sem_reuniao' };
+  }
+
   const { data: reivindicou, error: claimErr } = await supabase.rpc('admin_digisac_reivindicar_envio', {
     p_cliente_id: clienteId,
   });
@@ -315,7 +325,7 @@ async function enviar(supabase: SupabaseClient, clienteId: string, empresa: stri
   try {
     const { data: cliente, error: cliErr } = await supabase
       .from('clientes_azoup')
-      .select('id, nome, telefone')
+      .select('id, nome, telefone, tem_reuniao')
       .eq('id', clienteId)
       .maybeSingle();
     if (cliErr) throw new Error(cliErr.message);
@@ -421,7 +431,10 @@ serve(async (req) => {
       table?: string;
       record?: Record<string, unknown> | null;
     };
-    if (body.type && body.type !== 'INSERT') return json({ ok: true, skipped: 'nao_insert' });
+    const tipoEvento = `${body.type ?? 'INSERT'}`;
+    if (tipoEvento !== 'INSERT' && tipoEvento !== 'UPDATE' && tipoEvento !== 'REUNIAO') {
+      return json({ ok: true, skipped: 'evento_ignorado' });
+    }
 
     const record = body.record ?? {};
     const table = `${body.table ?? ''}`;
@@ -468,11 +481,14 @@ serve(async (req) => {
 
     const { data: cliente, error: cliErr } = await supabase
       .from('clientes_azoup')
-      .select('id, telefone')
+      .select('id, telefone, tem_reuniao')
       .eq('id', clienteId)
       .maybeSingle();
     if (cliErr) throw new Error(cliErr.message);
     if (!cliente) return json({ ok: true, skipped: 'cliente_ausente' });
+    if ((cliente as { tem_reuniao?: boolean | null }).tem_reuniao !== true) {
+      return json({ ok: true, skipped: 'sem_reuniao' });
+    }
 
     const numero = telefoneDigisac(null, (cliente as { telefone?: string | null }).telefone);
     if (!numero) {

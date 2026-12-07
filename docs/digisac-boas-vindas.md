@@ -1,8 +1,8 @@
 # Mensagem automática Digisac
 
-Quando um cliente novo se cadastra, o painel cria o contato na Digisac, envia a mensagem definida em Config. Suporte e grava o protocolo do chamado no detalhe do cliente.
+Quando um cliente marcado com reunião se cadastra, ou passa a ter reunião, o painel cria o contato na Digisac, envia a mensagem definida em Config. Suporte e grava o protocolo do chamado no detalhe do cliente.
 
-O envio só acontece se o interruptor estiver ligado e a mensagem estiver preenchida. Vale para qualquer plano. Cada cliente recebe uma vez.
+O envio só acontece se o interruptor estiver ligado, a mensagem estiver preenchida e `tem_reuniao` for verdadeiro. Cliente sem essa marcação não recebe. Cada cliente recebe uma vez.
 
 O contato fica na conexão e no departamento cujo nome é **Azoup Confec**. O nome salvo é o da pessoa (primeira letra maiúscula, resto minúsculo), um traço e a empresa em maiúsculas. Exemplo: `João henrique rodrigues - NERO CONFECÇÕES`.
 

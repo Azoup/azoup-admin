@@ -158,12 +158,12 @@ function DigisacBoasVindasConfig({ aberto, onPress }: { aberto: boolean; onPress
   return (
     <PainelConfig
       titulo="Mensagem automática"
-      resumo={q.isLoading ? 'Carregando…' : habilitado ? 'Ligada para clientes novos' : 'Desligada'}
+      resumo={q.isLoading ? 'Carregando…' : habilitado ? 'Ligada só para quem tem reunião' : 'Desligada'}
       aberto={aberto}
       onPress={onPress}
     >
       <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 12 }}>
-        Quando ligada, todo cliente novo recebe esta mensagem no telefone cadastrado. O contato entra na conexão e no departamento Azoup Confec.
+        Quando ligada, a mensagem sai só para o cliente marcado com reunião, no telefone cadastrado. Quem não tem reunião não recebe. O contato entra na conexão e no departamento Azoup Confec.
       </Text>
       <Pressable
         accessibilityRole="switch"
