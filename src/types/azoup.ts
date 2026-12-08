@@ -423,6 +423,8 @@ export interface AdminPreCadastroRow {
   cliente_id?: string | null;
   empresa_id?: string | null;
   assinatura_id?: number | null;
+  /** Ciclo vigente quando o convite já é cliente oficial. Espelhado da assinatura. */
+  ciclo_cobranca?: string | null;
   criado_por_admin?: string | null;
   expira_em?: string | null;
   criado_em?: string | null;

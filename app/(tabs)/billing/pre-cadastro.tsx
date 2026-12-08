@@ -46,6 +46,7 @@ import {
 } from '@/src/services/repos/pre-cadastro-repo';
 import type { AdminPreCadastroRow, ModuloCobrancaAvulso, PlanoAssinaturaRow } from '@/src/types/azoup';
 import type { AppTheme } from '@/src/theme/colors';
+import { rotuloCicloCobranca } from '@/src/utils/assinatura-asaas';
 import { formatBRLFromReais, formatDateTimeBR, mascaraReaisBR, parseReaisBR } from '@/src/utils/format';
 import { useResponsiveLayout } from '@/src/utils/responsiveLayout';
 import {
@@ -749,7 +750,9 @@ export default function PreCadastroAsaasScreen() {
             </Text>
           </View>
           <View style={styles.cardStat}>
-            <Text style={styles.statLabel}>Mensal</Text>
+            <Text style={styles.statLabel}>
+              {item.ciclo_cobranca && item.ciclo_cobranca !== 'mensal' ? 'Mensal equiv.' : 'Mensal'}
+            </Text>
             <Text style={styles.statValue}>{formatBRLFromReais(mensal)}</Text>
           </View>
           <View style={styles.cardStat}>
@@ -768,6 +771,7 @@ export default function PreCadastroAsaasScreen() {
           item.ecommerce_lojas > 0 ||
           item.conciliacao_contas > 0 ||
           (item.tef_maquininhas ?? 0) > 0 ||
+          item.ciclo_cobranca ||
           item.somente_anual) && (
           <Text style={styles.cardExtras}>
             {[
@@ -781,6 +785,7 @@ export default function PreCadastroAsaasScreen() {
               item.ecommerce_lojas > 0 ? `${item.ecommerce_lojas} integração` : null,
               item.conciliacao_contas > 0 ? `${item.conciliacao_contas} conciliação` : null,
               (item.tef_maquininhas ?? 0) > 0 ? `${item.tef_maquininhas} TEF` : null,
+              item.ciclo_cobranca ? rotuloCicloCobranca(item.ciclo_cobranca) : null,
               item.somente_anual ? 'Só anual' : null,
             ]
               .filter(Boolean)
