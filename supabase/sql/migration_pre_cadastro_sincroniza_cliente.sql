@@ -1,5 +1,7 @@
 -- Mantém o convite e o cliente oficial (cadastro, empresa e assinatura) com os mesmos dados.
--- A assinatura manda no valor, no pacote e no status Pago. Nome, contato e empresa seguem o último lado gravado.
+-- A assinatura manda no valor, no pacote e no status Pago.
+-- Nome, contato, endereço e empresa seguem o último lado gravado.
+-- Cidade do convite é texto; no cliente e na empresa é cidade_id. Os dois lados resolvem o mesmo cadastro.
 
 alter table public.admin_pre_cadastros
   add column if not exists ciclo_cobranca text null;
@@ -30,6 +32,105 @@ as $$
   select coalesce(current_setting('azoup.sync_convite', true), '') = '1';
 $$;
 
+create or replace function public.admin_sem_acento(p_texto text)
+returns text
+language sql
+immutable
+as $$
+  select translate(
+    upper(btrim(coalesce(p_texto, ''))),
+    'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ',
+    'AAAAAEEEEIIIIOOOOOUUUUCN'
+  );
+$$;
+
+create or replace function public.admin_cidade_nome(p_id bigint)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select c.nome from public.cidades c where c.id = p_id;
+$$;
+
+-- Reusa a cidade já ligada quando o texto só muda de acento. Senão acha pelo nome e UF, e cria se não existir.
+create or replace function public.admin_cidade_id_por_nome(
+  p_nome text,
+  p_estado text,
+  p_preferir bigint default null
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  nome_busca text := nullif(btrim(p_nome), '');
+  uf_busca text := nullif(upper(btrim(p_estado)), '');
+  cid bigint;
+begin
+  if nome_busca is null then
+    return null;
+  end if;
+
+  if p_preferir is not null and exists (
+    select 1
+    from public.cidades c
+    where c.id = p_preferir
+      and public.admin_sem_acento(c.nome) = public.admin_sem_acento(nome_busca)
+      and (uf_busca is null or upper(btrim(c.estado)) = uf_busca)
+  ) then
+    return p_preferir;
+  end if;
+
+  select c.id
+  into cid
+  from public.cidades c
+  where public.admin_sem_acento(c.nome) = public.admin_sem_acento(nome_busca)
+    and (uf_busca is null or upper(btrim(c.estado)) = uf_busca)
+  order by (upper(btrim(c.nome)) = upper(nome_busca)) desc, c.id
+  limit 1;
+  if cid is not null then
+    return cid;
+  end if;
+
+  if uf_busca is null then
+    return null;
+  end if;
+
+  insert into public.cidades (nome, estado)
+  values (nome_busca, uf_busca);
+
+  select c.id
+  into cid
+  from public.cidades c
+  where upper(btrim(c.nome)) = upper(nome_busca)
+    and upper(btrim(c.estado)) = uf_busca
+  order by c.id desc
+  limit 1;
+  return cid;
+end;
+$$;
+
+create or replace function public.admin_regime_id_por_nome(p_nome text)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select r.id
+  from public.regimes_tributarios r
+  where nullif(btrim(p_nome), '') is not null
+    and (
+      r.id::text = split_part(btrim(p_nome), ' ', 1)
+      or public.admin_sem_acento(r.nome) = public.admin_sem_acento(p_nome)
+    )
+  order by (public.admin_sem_acento(r.nome) = public.admin_sem_acento(p_nome)) desc, r.id
+  limit 1;
+$$;
+
 create or replace function public.admin_espelhar_cliente_no_convite(p_cliente_id uuid)
 returns void
 language plpgsql
@@ -51,7 +152,9 @@ begin
     rua = coalesce(nullif(btrim(c.rua), ''), p.rua),
     numero = coalesce(nullif(btrim(c.numero), ''), p.numero),
     bairro = coalesce(nullif(btrim(c.bairro), ''), p.bairro),
-    estado = coalesce(nullif(btrim(c.estado), ''), p.estado)
+    cidade = coalesce(public.admin_cidade_nome(c.cidade_id), p.cidade),
+    estado = coalesce(nullif(btrim(c.estado), ''), p.estado),
+    pais_codigo = coalesce(nullif(btrim(c.pais_codigo), ''), p.pais_codigo)
   from public.clientes_azoup c
   where c.id = p_cliente_id
     and p.cliente_id = p_cliente_id
@@ -93,7 +196,13 @@ begin
     rua_empresa = coalesce(nullif(btrim(emp.rua), ''), p.rua_empresa),
     numero_empresa = coalesce(nullif(btrim(emp.numero), ''), p.numero_empresa),
     bairro_empresa = coalesce(nullif(btrim(emp.bairro), ''), p.bairro_empresa),
-    estado_empresa = coalesce(nullif(btrim(emp.estado), ''), p.estado_empresa)
+    cidade_empresa = coalesce(public.admin_cidade_nome(emp.cidade_id), p.cidade_empresa),
+    estado_empresa = coalesce(nullif(btrim(emp.estado), ''), p.estado_empresa),
+    regime_tributario = coalesce(
+      (select r.nome from public.regimes_tributarios r where r.id = emp.regime_id),
+      p.regime_tributario
+    ),
+    apuracao_pis_cofins = coalesce(nullif(btrim(emp.apuracao_pis_cofins), ''), p.apuracao_pis_cofins)
   where p.cliente_id = p_cliente_id
     and p.status not in ('cancelado', 'expirado');
   perform set_config('azoup.sync_convite', '0', true);
@@ -167,7 +276,8 @@ begin
     return new;
   end if;
 
-  if new.nome_dono is distinct from old.nome_dono
+  if new.cliente_id is distinct from old.cliente_id
+    or new.nome_dono is distinct from old.nome_dono
     or new.email is distinct from old.email
     or new.telefone is distinct from old.telefone
     or new.cpf is distinct from old.cpf
@@ -175,7 +285,9 @@ begin
     or new.rua is distinct from old.rua
     or new.numero is distinct from old.numero
     or new.bairro is distinct from old.bairro
+    or new.cidade is distinct from old.cidade
     or new.estado is distinct from old.estado
+    or new.pais_codigo is distinct from old.pais_codigo
   then
     perform set_config('azoup.sync_convite', '1', true);
     update public.clientes_azoup c
@@ -188,12 +300,32 @@ begin
       rua = coalesce(nullif(btrim(new.rua), ''), c.rua),
       numero = coalesce(nullif(btrim(new.numero), ''), c.numero),
       bairro = coalesce(nullif(btrim(new.bairro), ''), c.bairro),
-      estado = coalesce(nullif(btrim(new.estado), ''), c.estado)
+      cidade_id = coalesce(
+        public.admin_cidade_id_por_nome(
+          new.cidade,
+          new.estado,
+          coalesce(
+            c.cidade_id,
+            (
+              select e.cidade_id
+              from public.empresas e
+              where e.cliente_id = c.id
+                and e.cidade_id is not null
+              order by e.empresa_matriz desc nulls last, e.created_at asc
+              limit 1
+            )
+          )
+        ),
+        c.cidade_id
+      ),
+      estado = coalesce(nullif(btrim(new.estado), ''), c.estado),
+      pais_codigo = coalesce(nullif(btrim(new.pais_codigo), ''), c.pais_codigo)
     where c.id = new.cliente_id;
     perform set_config('azoup.sync_convite', '0', true);
   end if;
 
-  if new.razao_social is distinct from old.razao_social
+  if new.cliente_id is distinct from old.cliente_id
+    or new.razao_social is distinct from old.razao_social
     or new.nome_fantasia is distinct from old.nome_fantasia
     or new.cnpj is distinct from old.cnpj
     or new.ie is distinct from old.ie
@@ -201,7 +333,10 @@ begin
     or new.rua_empresa is distinct from old.rua_empresa
     or new.numero_empresa is distinct from old.numero_empresa
     or new.bairro_empresa is distinct from old.bairro_empresa
+    or new.cidade_empresa is distinct from old.cidade_empresa
     or new.estado_empresa is distinct from old.estado_empresa
+    or new.regime_tributario is distinct from old.regime_tributario
+    or new.apuracao_pis_cofins is distinct from old.apuracao_pis_cofins
   then
     select e.id
     into empresa_alvo
@@ -222,7 +357,10 @@ begin
         rua = coalesce(nullif(btrim(new.rua_empresa), ''), e.rua),
         numero = coalesce(nullif(btrim(new.numero_empresa), ''), e.numero),
         bairro = coalesce(nullif(btrim(new.bairro_empresa), ''), e.bairro),
-        estado = coalesce(nullif(btrim(new.estado_empresa), ''), e.estado)
+        cidade_id = coalesce(public.admin_cidade_id_por_nome(new.cidade_empresa, new.estado_empresa, e.cidade_id), e.cidade_id),
+        estado = coalesce(nullif(btrim(new.estado_empresa), ''), e.estado),
+        regime_id = coalesce(public.admin_regime_id_por_nome(new.regime_tributario), e.regime_id),
+        apuracao_pis_cofins = coalesce(nullif(btrim(new.apuracao_pis_cofins), ''), e.apuracao_pis_cofins)
       where e.id = empresa_alvo;
       if new.empresa_id is null then
         update public.admin_pre_cadastros
@@ -232,6 +370,12 @@ begin
       end if;
       perform set_config('azoup.sync_convite', '0', true);
     end if;
+  end if;
+
+  if not public.admin_sync_convite_ocupado() then
+    perform public.admin_espelhar_cliente_no_convite(new.cliente_id);
+    perform public.admin_espelhar_empresa_no_convite(new.cliente_id);
+    perform public.admin_espelhar_assinatura_no_convite(new.cliente_id);
   end if;
 
   return new;
@@ -310,7 +454,7 @@ execute function public.admin_espelhar_convite_no_cliente();
 
 drop trigger if exists trg_clientes_azoup_espelha_convite on public.clientes_azoup;
 create trigger trg_clientes_azoup_espelha_convite
-after update on public.clientes_azoup
+after insert or update on public.clientes_azoup
 for each row
 execute function public.trg_cliente_espelha_convite();
 
@@ -346,7 +490,23 @@ begin
       rua = coalesce(nullif(btrim(c.rua), ''), nullif(btrim(p.rua), '')),
       numero = coalesce(nullif(btrim(c.numero), ''), nullif(btrim(p.numero), '')),
       bairro = coalesce(nullif(btrim(c.bairro), ''), nullif(btrim(p.bairro), '')),
-      estado = coalesce(nullif(btrim(c.estado), ''), nullif(btrim(p.estado), ''))
+      cidade_id = coalesce(
+        c.cidade_id,
+        public.admin_cidade_id_por_nome(
+          p.cidade,
+          p.estado,
+          (
+            select e.cidade_id
+            from public.empresas e
+            where e.cliente_id = c.id
+              and e.cidade_id is not null
+            order by e.empresa_matriz desc nulls last, e.created_at asc
+            limit 1
+          )
+        )
+      ),
+      estado = coalesce(nullif(btrim(c.estado), ''), nullif(btrim(p.estado), '')),
+      pais_codigo = coalesce(nullif(btrim(c.pais_codigo), ''), nullif(btrim(p.pais_codigo), ''))
     from public.admin_pre_cadastros p
     where p.cliente_id = cid
       and c.id = cid
@@ -362,7 +522,10 @@ begin
       rua = coalesce(nullif(btrim(e.rua), ''), nullif(btrim(p.rua_empresa), '')),
       numero = coalesce(nullif(btrim(e.numero), ''), nullif(btrim(p.numero_empresa), '')),
       bairro = coalesce(nullif(btrim(e.bairro), ''), nullif(btrim(p.bairro_empresa), '')),
-      estado = coalesce(nullif(btrim(e.estado), ''), nullif(btrim(p.estado_empresa), ''))
+      cidade_id = coalesce(e.cidade_id, public.admin_cidade_id_por_nome(p.cidade_empresa, p.estado_empresa, e.cidade_id)),
+      estado = coalesce(nullif(btrim(e.estado), ''), nullif(btrim(p.estado_empresa), '')),
+      regime_id = coalesce(e.regime_id, public.admin_regime_id_por_nome(p.regime_tributario)),
+      apuracao_pis_cofins = coalesce(nullif(btrim(e.apuracao_pis_cofins), ''), nullif(btrim(p.apuracao_pis_cofins), ''))
     from public.admin_pre_cadastros p
     where p.cliente_id = cid
       and e.cliente_id = cid
