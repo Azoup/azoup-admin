@@ -2223,54 +2223,39 @@ serve(async (req) => {
       customerId?: string | null;
     }): Promise<{ id: string; invoiceUrl: string | null; bankSlipUrl: string | null; status: string | null }> {
       const parcelas = params.tipo === 'implantacao' ? parcelasImplantacao(params.valor) : 1;
-      if (params.tipo === 'implantacao' && parcelas >= 2) {
-        const link = await asaasRequest('POST', '/paymentLinks', {
-          name: 'Implantação Azoup',
-          description: params.descricao,
-          value: params.valor,
-          billingType: 'UNDEFINED',
-          chargeType: 'INSTALLMENT',
-          maxInstallmentCount: parcelas,
-          dueDateLimitDays: 3,
-          externalReference: params.externalReference,
-          notificationEnabled: true,
-          limit: 1,
-        });
-        const id = `${link.id ?? ''}`.trim();
-        let url = primeiraUrlHttp(link.url, link.invoiceUrl, link.bankSlipUrl, link.paymentLinkUrl);
-        if (id && !url) {
-          try {
-            const atual = await asaasRequest('GET', `/paymentLinks/${encodeURIComponent(id)}`);
-            url = primeiraUrlHttp(atual.url, atual.invoiceUrl, atual.bankSlipUrl, atual.paymentLinkUrl);
-          } catch {
-            url = '';
-          }
-        }
-        if (id && !url) url = `${asaasCheckoutBase()}/c/${id}`;
-        if (!id || !url) throw new Error('Asaas não retornou o link de parcelamento da implantação.');
-        return { id, invoiceUrl: url, bankSlipUrl: null, status: 'PENDING' };
-      }
-      const customerId = `${params.customerId ?? ''}`.trim();
-      if (!customerId) throw new Error('Cliente Asaas ausente para esta cobrança.');
-      const due = new Date();
-      due.setDate(due.getDate() + 3);
-      const payment = await asaasRequest('POST', '/payments', {
-        customer: customerId,
-        billingType: 'UNDEFINED',
-        value: params.valor,
-        dueDate: due.toISOString().slice(0, 10),
+      const nome =
+        params.tipo === 'implantacao'
+          ? 'Implantação Azoup'
+          : params.tipo === 'consultoria'
+            ? 'Consultoria Azoup'
+            : 'Reunião avulsa Azoup';
+      // DETACHED + UNDEFINED: o cliente escolhe PIX, boleto ou cartão. O parcelamento vale só para o cartão.
+      const corpo: Record<string, unknown> = {
+        name: nome,
         description: params.descricao,
+        value: params.valor,
+        billingType: 'UNDEFINED',
+        chargeType: 'DETACHED',
+        dueDateLimitDays: 3,
         externalReference: params.externalReference,
-      });
-      const paymentId = `${payment.id ?? ''}`.trim();
-      if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
-      const urls = await urlsDoPagamentoAsaas(payment);
-      return {
-        id: paymentId,
-        invoiceUrl: urls.invoiceUrl,
-        bankSlipUrl: urls.bankSlipUrl,
-        status: `${payment.status ?? ''}` || null,
+        notificationEnabled: true,
+        limit: 1,
       };
+      if (parcelas >= 2) corpo.maxInstallmentCount = parcelas;
+      const link = await asaasRequest('POST', '/paymentLinks', corpo);
+      const id = `${link.id ?? ''}`.trim();
+      let url = primeiraUrlHttp(link.url, link.invoiceUrl, link.bankSlipUrl, link.paymentLinkUrl);
+      if (id && !url) {
+        try {
+          const atual = await asaasRequest('GET', `/paymentLinks/${encodeURIComponent(id)}`);
+          url = primeiraUrlHttp(atual.url, atual.invoiceUrl, atual.bankSlipUrl, atual.paymentLinkUrl);
+        } catch {
+          url = '';
+        }
+      }
+      if (id && !url) url = `${asaasCheckoutBase()}/c/${id}`;
+      if (!id || !url) throw new Error('Asaas não retornou o link de pagamento.');
+      return { id, invoiceUrl: url, bankSlipUrl: null, status: 'PENDING' };
     }
 
     async function localizarPagamentoAsaas(asaasId: string): Promise<Record<string, unknown>> {
@@ -2657,14 +2642,14 @@ serve(async (req) => {
       let horas = 0;
       if (tipo === 'implantacao') {
         valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. Cartão em até 3x sem juros.`;
+        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. PIX e boleto à vista. Cartão em até 3x sem juros.`;
       } else if (tipo === 'avulsa') {
         valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
-        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único, separado da assinatura.`;
+        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único no PIX, boleto ou cartão, separado da assinatura.`;
       } else {
         valor = PRECO_CONSULTORIA;
         horas = HORAS_CONSULTORIA;
-        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único, sem parcelamento e sem assinatura.`;
+        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único no PIX, boleto ou cartão, sem parcela e sem assinatura.`;
       }
       const email = `${convite.email ?? ''}`.trim();
       if (!email) throw new Error('Convite sem e-mail — necessário para o link de pagamento.');
@@ -2760,14 +2745,14 @@ serve(async (req) => {
       let horas = 0;
       if (tipo === 'implantacao') {
         valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. Cartão em até 3x sem juros.`;
+        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. PIX e boleto à vista. Cartão em até 3x sem juros.`;
       } else if (tipo === 'avulsa') {
         valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
-        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único, separado da assinatura.`;
+        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único no PIX, boleto ou cartão, separado da assinatura.`;
       } else {
         valor = PRECO_CONSULTORIA;
         horas = HORAS_CONSULTORIA;
-        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único, sem parcelamento e sem assinatura.`;
+        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único no PIX, boleto ou cartão, sem parcela e sem assinatura.`;
       }
       const { customerId, cliente } = await garantirCustomerAsaas(clienteId);
       if (tipo === 'implantacao' && cliente.implantacao_contratada === true) {

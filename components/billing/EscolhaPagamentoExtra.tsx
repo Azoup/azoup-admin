@@ -100,17 +100,17 @@ export function EscolhaPagamentoExtra({
     {
       id: 'implantacao',
       titulo: `Implantação · ${formatBRLFromReais(precoImplantacao)}`,
-      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal. No cartão, até 3x sem juros.`,
+      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal. PIX e boleto à vista. No cartão, até 3x sem juros.`,
     },
     {
       id: 'avulsa',
       titulo: `Reuniões avulsas · ${formatBRLFromReais(precoAvulsa)} cada`,
-      detalhe: 'A quantidade multiplica o valor de uma reunião.',
+      detalhe: 'A quantidade multiplica o valor de uma reunião. PIX, boleto ou cartão à vista.',
     },
     {
       id: 'consultoria',
       titulo: `Consultoria · ${formatBRLFromReais(PRECO_CONSULTORIA)}`,
-      detalhe: `${HORAS_CONSULTORIA_MES} horas por mês. Pagamento único, sem parcela e sem mensalidade. Para mais horas, outro link.`,
+      detalhe: `${HORAS_CONSULTORIA_MES} horas por mês. PIX, boleto ou cartão à vista, sem parcela e sem mensalidade. Para mais horas, outro link.`,
     },
   ];
 
