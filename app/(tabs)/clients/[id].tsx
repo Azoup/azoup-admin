@@ -355,6 +355,7 @@ export default function ClientDetailScreen() {
       const url = `${res.invoice_url ?? res.bank_slip_url ?? ''}`.trim() || null;
       setLinkPagamentoGerado(url);
       setCobrancaReuniaoUrl(url);
+      if (!url) setReuniaoErro('O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.');
       setReuniaoMsg(
         res.liberado
           ? 'Pagamento já confirmado. A ficha foi atualizada.'
@@ -1267,7 +1268,7 @@ export default function ClientDetailScreen() {
               Este link não entra na mensalidade. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada
               geração cria um link novo. A ficha marca a contratação quando o pagamento for confirmado.
             </Text>
-            <ScrollView contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
               <EscolhaPagamentoExtra
                 tipo={tipoPagamento}
                 onTipo={setTipoPagamento}
@@ -1280,13 +1281,24 @@ export default function ClientDetailScreen() {
               {data.implantacao_contratada && tipoPagamento === 'implantacao' ? (
                 <Text style={{ color: theme.warning, fontWeight: '700' }}>Este cliente já contratou implantação.</Text>
               ) : null}
-              {linkPagamentoGerado ? (
+            </ScrollView>
+            {linkPagamentoGerado ? (
+              <View
+                style={{
+                  gap: 6,
+                  padding: 12,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: theme.success,
+                  backgroundColor: `${theme.success}14`,
+                }}>
+                <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
                 <Text selectable style={{ color: theme.cadastroAction, fontWeight: '700' }}>
                   {linkPagamentoGerado}
                 </Text>
-              ) : null}
-              {reuniaoErro && pagamentoAberto ? <Text style={{ color: theme.error }}>{reuniaoErro}</Text> : null}
-            </ScrollView>
+              </View>
+            ) : null}
+            {reuniaoErro && pagamentoAberto ? <Text style={{ color: theme.error }}>{reuniaoErro}</Text> : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <SecondaryButton label="Fechar" onPress={() => setPagamentoAberto(false)} style={{ flex: 1 }} />
               {linkPagamentoGerado ? (

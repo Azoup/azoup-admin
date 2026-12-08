@@ -2169,6 +2169,21 @@ serve(async (req) => {
       return data;
     }
 
+    async function urlsDoPagamentoAsaas(payment: Record<string, unknown>) {
+      let invoiceUrl = `${payment.invoiceUrl ?? ''}`.trim();
+      let bankSlipUrl = `${payment.bankSlipUrl ?? ''}`.trim();
+      const paymentId = `${payment.id ?? ''}`.trim();
+      if (paymentId && !invoiceUrl) {
+        const atual = await asaasRequest('GET', `/payments/${encodeURIComponent(paymentId)}`);
+        invoiceUrl = `${atual.invoiceUrl ?? ''}`.trim();
+        if (!bankSlipUrl) bankSlipUrl = `${atual.bankSlipUrl ?? ''}`.trim();
+      }
+      return {
+        invoiceUrl: invoiceUrl || null,
+        bankSlipUrl: bankSlipUrl || null,
+      };
+    }
+
     function asaasPago(status: unknown): boolean {
       const s = `${status ?? ''}`.toUpperCase();
       return s === 'RECEIVED' || s === 'CONFIRMED' || s === 'RECEIVED_IN_CASH';
@@ -2590,8 +2605,9 @@ serve(async (req) => {
       });
       const paymentId = `${payment.id ?? ''}`.trim();
       if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
-      const invoiceUrl = `${payment.invoiceUrl ?? ''}`.trim() || null;
-      const bankSlipUrl = `${payment.bankSlipUrl ?? ''}`.trim() || null;
+      const urls = await urlsDoPagamentoAsaas(payment);
+      const invoiceUrl = urls.invoiceUrl;
+      const bankSlipUrl = urls.bankSlipUrl;
       const { data: gravado, error: gravaErro } = await supabaseAdmin
         .from('admin_links_pagamento')
         .insert({
@@ -2670,8 +2686,9 @@ serve(async (req) => {
       });
       const paymentId = `${payment.id ?? ''}`.trim();
       if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
-      const invoiceUrl = `${payment.invoiceUrl ?? ''}`.trim() || null;
-      const bankSlipUrl = `${payment.bankSlipUrl ?? ''}`.trim() || null;
+      const urls = await urlsDoPagamentoAsaas(payment);
+      const invoiceUrl = urls.invoiceUrl;
+      const bankSlipUrl = urls.bankSlipUrl;
       const pago = asaasPago(payment.status);
       const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
       const { data: gravado, error: gravaErro } = await supabaseAdmin

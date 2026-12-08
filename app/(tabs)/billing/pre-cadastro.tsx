@@ -656,7 +656,11 @@ export default function PreCadastroAsaasScreen() {
       return link;
     },
     onSuccess: (link) => {
-      setLinkPagamentoGerado(link.invoice_url || link.bank_slip_url || null);
+      const url = `${link.invoice_url || link.bank_slip_url || ''}`.trim();
+      setLinkPagamentoGerado(url || null);
+      if (!url) {
+        Alert.alert('Link sem endereço', 'O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.');
+      }
       qc.invalidateQueries({ queryKey: ['admin_links_pagamento'] });
     },
     onError: (err: Error) => {
@@ -1249,7 +1253,7 @@ export default function PreCadastroAsaasScreen() {
                 <FontAwesome name="times" size={16} color={theme.textMuted} />
               </Pressable>
             </View>
-            <ScrollView contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
               <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
                 Este link não entra no convite da assinatura. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada geração cria um link novo.
               </Text>
@@ -1262,10 +1266,15 @@ export default function PreCadastroAsaasScreen() {
                 reunioesPacote={precosReuniao.reunioesPorImplantacao}
                 precoAvulsa={precosReuniao.precoAvulsa}
               />
-              {linkPagamentoGerado ? (
-                <Text style={{ color: theme.headerText, fontWeight: '700' }}>Link pronto para copiar.</Text>
-              ) : null}
             </ScrollView>
+            {linkPagamentoGerado ? (
+              <View style={[styles.inclusoBox, { backgroundColor: `${theme.success}14`, borderColor: theme.success }]}>
+                <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
+                <Text selectable style={{ color: theme.cadastroAction, fontWeight: '700' }}>
+                  {linkPagamentoGerado}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.modalFooter}>
               <Pressable
                 onPress={() => setPagamentoAlvo(null)}
