@@ -47,6 +47,7 @@ import {
 import type { AdminPreCadastroRow, ModuloCobrancaAvulso, PlanoAssinaturaRow } from '@/src/types/azoup';
 import type { AppTheme } from '@/src/theme/colors';
 import { rotuloCicloCobranca } from '@/src/utils/assinatura-asaas';
+import { copiarTexto } from '@/src/utils/copiar-texto';
 import { formatBRLFromReais, formatDateTimeBR, mascaraReaisBR, parseReaisBR } from '@/src/utils/format';
 import { useResponsiveLayout } from '@/src/utils/responsiveLayout';
 import {
@@ -137,14 +138,6 @@ function corStatus(status: string | null | undefined, theme: AppTheme): { bg: st
     default:
       return { bg: theme.surfaceMuted, fg: theme.textMuted };
   }
-}
-
-async function copiarTexto(texto: string): Promise<void> {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(texto);
-    return;
-  }
-  throw new Error('Não foi possível copiar automaticamente. Selecione o link e copie manualmente.');
 }
 
 function QtyStepper({
@@ -267,6 +260,9 @@ export default function PreCadastroAsaasScreen() {
   const [tipoPagamento, setTipoPagamento] = useState<TipoCobrancaReuniaoConvite>('implantacao');
   const [qtdAvulsaPagamento, setQtdAvulsaPagamento] = useState(1);
   const [linkPagamentoGerado, setLinkPagamentoGerado] = useState<string | null>(null);
+  const [avisoPagamento, setAvisoPagamento] = useState<string | null>(null);
+  const [avisoPagamentoErro, setAvisoPagamentoErro] = useState(false);
+  const pagamentoScrollRef = useRef<ScrollView>(null);
   const [overrideMensal, setOverrideMensal] = useState('');
   const [overrideAnual, setOverrideAnual] = useState('');
 
@@ -659,13 +655,20 @@ export default function PreCadastroAsaasScreen() {
     onSuccess: (link) => {
       const url = `${link.invoice_url || link.bank_slip_url || ''}`.trim();
       setLinkPagamentoGerado(url || null);
-      if (!url) {
-        Alert.alert('Link sem endereço', 'O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.');
-      }
+      setAvisoPagamentoErro(!url);
+      setAvisoPagamento(
+        url
+          ? 'Link gerado. O botão abaixo copia este pagamento, não o convite do cadastro.'
+          : 'O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.',
+      );
+      pagamentoScrollRef.current?.scrollTo({ y: 0, animated: true });
       qc.invalidateQueries({ queryKey: ['admin_links_pagamento'] });
     },
     onError: (err: Error) => {
-      Alert.alert('Não foi possível gerar o link', err.message || 'Erro ao criar o pagamento.');
+      setLinkPagamentoGerado(null);
+      setAvisoPagamentoErro(true);
+      setAvisoPagamento(err.message || 'Não foi possível gerar o link.');
+      pagamentoScrollRef.current?.scrollTo({ y: 0, animated: true });
     },
   });
 
@@ -673,6 +676,8 @@ export default function PreCadastroAsaasScreen() {
     setTipoPagamento('implantacao');
     setQtdAvulsaPagamento(1);
     setLinkPagamentoGerado(null);
+    setAvisoPagamento(null);
+    setAvisoPagamentoErro(false);
     setPagamentoAlvo(item);
   }
 
@@ -701,16 +706,15 @@ export default function PreCadastroAsaasScreen() {
   }
 
   async function copiarLink(link: string, opts?: { fecharModal?: boolean }) {
-    try {
-      await copiarTexto(link);
-      if (opts?.fecharModal) {
-        setModalAberto(false);
-        return;
-      }
-      Alert.alert('Copiado', 'Link copiado para a área de transferência.');
-    } catch (e) {
-      Alert.alert('Copiar', e instanceof Error ? e.message : 'Falha ao copiar.');
+    const ok = await copiarTexto(link);
+    if (ok) {
+      setAvisoPagamentoErro(false);
+      setAvisoPagamento('Link copiado.');
+      if (opts?.fecharModal) setModalAberto(false);
+      return;
     }
+    setAvisoPagamentoErro(true);
+    setAvisoPagamento('Não foi possível copiar automaticamente. Selecione o link e copie.');
   }
 
   function renderCard({ item }: { item: AdminPreCadastroRow }) {
@@ -798,7 +802,7 @@ export default function PreCadastroAsaasScreen() {
             onPress={() => void copiarLink(link)}
             style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.85 : 1 }]}>
             <FontAwesome name="copy" size={13} color={theme.cadastroAction} />
-            <Text style={styles.actionBtnText}>Copiar link</Text>
+            <Text style={styles.actionBtnText}>Copiar convite</Text>
           </Pressable>
           {Platform.OS === 'web' ? (
             <Pressable
@@ -836,15 +840,20 @@ export default function PreCadastroAsaasScreen() {
             {(linksPorConvite.get(item.id) ?? []).map((pagamento) => {
               const url = pagamento.invoice_url || pagamento.bank_slip_url || '';
               return (
-                <View key={pagamento.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={[styles.cardExtras, { flex: 1 }]} numberOfLines={1}>
+                <View key={pagamento.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Text style={[styles.cardExtras, { flexGrow: 1, flexShrink: 1, minWidth: 140 }]} numberOfLines={2}>
                     {rotuloLinkPagamento(pagamento)}
                   </Text>
                   {url ? (
-                    <Pressable onPress={() => void copiarLink(url)}>
-                      <Text style={styles.actionBtnText}>Copiar</Text>
+                    <Pressable
+                      onPress={() => void copiarLink(url)}
+                      style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.85 : 1 }]}>
+                      <FontAwesome name="copy" size={13} color={theme.cadastroAction} />
+                      <Text style={styles.actionBtnText}>Copiar link</Text>
                     </Pressable>
-                  ) : null}
+                  ) : (
+                    <Text style={{ color: theme.error, fontSize: 12, fontWeight: '700' }}>Sem URL</Text>
+                  )}
                 </View>
               );
             })}
@@ -920,6 +929,11 @@ export default function PreCadastroAsaasScreen() {
               placeholder="Buscar por nome, e-mail, CNPJ ou status…"
               autoCapitalize="none"
             />
+            {avisoPagamento && pagamentoAlvo == null ? (
+              <Text style={{ color: avisoPagamentoErro ? theme.error : theme.cadastroAction, fontWeight: '700' }}>
+                {avisoPagamento}
+              </Text>
+            ) : null}
           </View>
         }
         ListEmptyComponent={
@@ -1242,7 +1256,11 @@ export default function PreCadastroAsaasScreen() {
 
       <Modal visible={pagamentoAlvo != null} animationType="fade" transparent onRequestClose={() => setPagamentoAlvo(null)}>
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxWidth: 520 }]}>
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: theme.surface, borderColor: theme.border, maxWidth: 520, overflow: 'hidden' },
+            ]}>
             <View style={styles.modalHeader}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>Novo link de pagamento</Text>
@@ -1258,7 +1276,24 @@ export default function PreCadastroAsaasScreen() {
                 <FontAwesome name="times" size={16} color={theme.textMuted} />
               </Pressable>
             </View>
-            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={pagamentoScrollRef}
+              style={{ maxHeight: 340, flexShrink: 1 }}
+              contentContainerStyle={{ gap: 12 }}
+              keyboardShouldPersistTaps="handled">
+              {linkPagamentoGerado ? (
+                <View style={[styles.inclusoBox, { backgroundColor: `${theme.success}14`, borderColor: theme.success }]}>
+                  <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
+                  <Text selectable style={styles.linkUrl}>
+                    {linkPagamentoGerado}
+                  </Text>
+                </View>
+              ) : null}
+              {avisoPagamento ? (
+                <Text style={{ color: avisoPagamentoErro ? theme.error : theme.cadastroAction, fontWeight: '700' }}>
+                  {avisoPagamento}
+                </Text>
+              ) : null}
               <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
                 Este link não entra no convite da assinatura. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada geração cria um link novo.
               </Text>
@@ -1272,15 +1307,7 @@ export default function PreCadastroAsaasScreen() {
                 precoAvulsa={precosReuniao.precoAvulsa}
               />
             </ScrollView>
-            {linkPagamentoGerado ? (
-              <View style={[styles.inclusoBox, { backgroundColor: `${theme.success}14`, borderColor: theme.success }]}>
-                <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
-                <Text selectable style={{ color: theme.cadastroAction, fontWeight: '700' }}>
-                  {linkPagamentoGerado}
-                </Text>
-              </View>
-            ) : null}
-            <View style={styles.modalFooter}>
+            <View style={[styles.modalFooter, { flexShrink: 0 }]}>
               <Pressable
                 onPress={() => setPagamentoAlvo(null)}
                 style={({ pressed }) => [styles.cancelBtn, { opacity: pressed ? 0.85 : 1, borderColor: theme.border }]}>
@@ -1510,6 +1537,13 @@ function getStyles(theme: AppTheme) {
       padding: 12,
       borderRadius: 12,
       borderWidth: 1,
+    },
+    linkUrl: {
+      color: theme.cadastroAction,
+      fontWeight: '700',
+      ...Platform.select({
+        web: { wordBreak: 'break-all', overflowWrap: 'anywhere' } as object,
+      }),
     },
     modalFooter: {
       flexDirection: 'row',

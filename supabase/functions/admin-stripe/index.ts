@@ -2169,6 +2169,26 @@ serve(async (req) => {
       return data;
     }
 
+    function urlHttp(valor: unknown): string {
+      const texto = `${valor ?? ''}`.trim();
+      return /^https?:\/\//i.test(texto) ? texto : '';
+    }
+
+    function primeiraUrlHttp(...valores: unknown[]): string {
+      for (const valor of valores) {
+        const texto = urlHttp(valor);
+        if (texto) return texto;
+      }
+      return '';
+    }
+
+    function asaasCheckoutBase(): string {
+      const key = `${Deno.env.get('ASAAS_API_KEY') ?? ''}`.trim();
+      const env = `${Deno.env.get('ASAAS_ENV') ?? 'sandbox'}`.trim().toLowerCase();
+      const prod = key.includes('aact_prod_') || env === 'production' || env === 'prod';
+      return prod ? 'https://www.asaas.com' : 'https://sandbox.asaas.com';
+    }
+
     async function urlsDoPagamentoAsaas(payment: Record<string, unknown>) {
       let invoiceUrl = `${payment.invoiceUrl ?? ''}`.trim();
       let bankSlipUrl = `${payment.bankSlipUrl ?? ''}`.trim();
@@ -2217,7 +2237,16 @@ serve(async (req) => {
           limit: 1,
         });
         const id = `${link.id ?? ''}`.trim();
-        const url = `${link.url ?? ''}`.trim();
+        let url = primeiraUrlHttp(link.url, link.invoiceUrl, link.bankSlipUrl, link.paymentLinkUrl);
+        if (id && !url) {
+          try {
+            const atual = await asaasRequest('GET', `/paymentLinks/${encodeURIComponent(id)}`);
+            url = primeiraUrlHttp(atual.url, atual.invoiceUrl, atual.bankSlipUrl, atual.paymentLinkUrl);
+          } catch {
+            url = '';
+          }
+        }
+        if (id && !url) url = `${asaasCheckoutBase()}/c/${id}`;
         if (!id || !url) throw new Error('Asaas não retornou o link de parcelamento da implantação.');
         return { id, invoiceUrl: url, bankSlipUrl: null, status: 'PENDING' };
       }

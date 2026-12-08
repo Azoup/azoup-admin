@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { EscolhaPagamentoExtra } from '@/components/billing/EscolhaPagamentoExtra';
@@ -63,6 +63,7 @@ import {
 import { enriquecerAcompanhamentoCliente, type AcompanhamentoCliente } from '@/src/utils/acompanhamento';
 import type { ClienteAzoupAdminView } from '@/src/types/azoup';
 import { dataCancelamentoAssinatura, dataVencimentoInadimplencia, rotuloStatusAssinatura } from '@/src/utils/assinatura-status';
+import { copiarTexto } from '@/src/utils/copiar-texto';
 import {
   isAssinaturaAvulso,
   isClienteAsaas,
@@ -110,18 +111,6 @@ function clienteParaAcompanhamento(data: ClienteAzoupAdminView): AcompanhamentoC
     valor_mensal_atual: data.assinatura?.valor_mensal_atual != null ? Number(data.assinatura.valor_mensal_atual) : null,
     coluna: 'fila_espera',
   });
-}
-
-async function copiarTexto(texto: string): Promise<boolean> {
-  try {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(texto);
-      return true;
-    }
-  } catch {
-    /* fallback abaixo */
-  }
-  return false;
 }
 
 export default function ClientDetailScreen() {
@@ -215,6 +204,9 @@ export default function ClientDetailScreen() {
   const [tipoPagamento, setTipoPagamento] = useState<TipoCobrancaReuniaoConvite>('implantacao');
   const [qtdAvulsaPagamento, setQtdAvulsaPagamento] = useState(1);
   const [linkPagamentoGerado, setLinkPagamentoGerado] = useState<string | null>(null);
+  const [avisoPagamento, setAvisoPagamento] = useState<string | null>(null);
+  const [avisoPagamentoErro, setAvisoPagamentoErro] = useState(false);
+  const pagamentoScrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     setLimU('');
@@ -355,7 +347,14 @@ export default function ClientDetailScreen() {
       const url = `${res.invoice_url ?? res.bank_slip_url ?? ''}`.trim() || null;
       setLinkPagamentoGerado(url);
       setCobrancaReuniaoUrl(url);
+      setAvisoPagamentoErro(!url);
+      setAvisoPagamento(
+        url
+          ? 'Link gerado. Use Copiar link abaixo.'
+          : 'O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.',
+      );
       if (!url) setReuniaoErro('O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.');
+      pagamentoScrollRef.current?.scrollTo({ y: 0, animated: true });
       setReuniaoMsg(
         res.liberado
           ? 'Pagamento já confirmado. A ficha foi atualizada.'
@@ -381,7 +380,13 @@ export default function ClientDetailScreen() {
       await qc.invalidateQueries({ queryKey: ['admin_cliente_links_pagamento', id] });
       await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
     },
-    onError: (e) => setReuniaoErro(e instanceof Error ? e.message : 'Erro ao gerar link'),
+    onError: (e) => {
+      const msg = e instanceof Error ? e.message : 'Erro ao gerar link';
+      setReuniaoErro(msg);
+      setAvisoPagamentoErro(true);
+      setAvisoPagamento(msg);
+      pagamentoScrollRef.current?.scrollTo({ y: 0, animated: true });
+    },
   });
 
   const confirmarLinkMutation = useMutation({
@@ -809,9 +814,14 @@ export default function ClientDetailScreen() {
                     {rotuloLinkCliente(link)} · {pago ? 'Pago' : 'Aguardando pagamento'}
                   </Text>
                   {url ? (
-                    <Pressable onPress={() => void Linking.openURL(url)}>
-                      <Text style={{ color: theme.cadastroAction, fontWeight: '700', fontSize: 13 }}>Abrir link</Text>
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', gap: 12 }}>
+                      <Pressable onPress={() => void copiarTexto(url).then((ok) => setReuniaoMsg(ok ? 'Link copiado.' : 'Selecione o link e copie.'))}>
+                        <Text style={{ color: theme.cadastroAction, fontWeight: '700', fontSize: 13 }}>Copiar link</Text>
+                      </Pressable>
+                      <Pressable onPress={() => void Linking.openURL(url)}>
+                        <Text style={{ color: theme.cadastroAction, fontWeight: '700', fontSize: 13 }}>Abrir link</Text>
+                      </Pressable>
+                    </View>
                   ) : null}
                   {canEditLimits && !pago ? (
                     <SecondaryButton
@@ -833,6 +843,8 @@ export default function ClientDetailScreen() {
                 setTipoPagamento(data.implantacao_contratada ? 'avulsa' : 'implantacao');
                 setQtdAvulsaPagamento(1);
                 setLinkPagamentoGerado(null);
+                setAvisoPagamento(null);
+                setAvisoPagamentoErro(false);
                 setPagamentoAberto(true);
               }}
             />
@@ -1262,13 +1274,49 @@ export default function ClientDetailScreen() {
               padding: 18,
               gap: 14,
               maxHeight: '92%',
+              overflow: 'hidden',
             }}>
             <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>Novo link de pagamento</Text>
             <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
               Este link não entra na mensalidade. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada
               geração cria um link novo. A ficha marca a contratação quando o pagamento for confirmado.
             </Text>
-            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={pagamentoScrollRef}
+              style={{ maxHeight: 340, flexShrink: 1 }}
+              contentContainerStyle={{ gap: 12 }}
+              keyboardShouldPersistTaps="handled">
+              {linkPagamentoGerado ? (
+                <View
+                  style={{
+                    gap: 6,
+                    padding: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: theme.success,
+                    backgroundColor: `${theme.success}14`,
+                  }}>
+                  <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
+                  <Text
+                    selectable
+                    style={{
+                      color: theme.cadastroAction,
+                      fontWeight: '700',
+                      ...(Platform.OS === 'web' ? { wordBreak: 'break-all' as const } : null),
+                    }}>
+                    {linkPagamentoGerado}
+                  </Text>
+                </View>
+              ) : null}
+              {avisoPagamento ? (
+                <Text
+                  style={{
+                    color: avisoPagamentoErro ? theme.error : theme.cadastroAction,
+                    fontWeight: '700',
+                  }}>
+                  {avisoPagamento}
+                </Text>
+              ) : null}
               <EscolhaPagamentoExtra
                 tipo={tipoPagamento}
                 onTipo={setTipoPagamento}
@@ -1282,30 +1330,16 @@ export default function ClientDetailScreen() {
                 <Text style={{ color: theme.warning, fontWeight: '700' }}>Este cliente já contratou implantação.</Text>
               ) : null}
             </ScrollView>
-            {linkPagamentoGerado ? (
-              <View
-                style={{
-                  gap: 6,
-                  padding: 12,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: theme.success,
-                  backgroundColor: `${theme.success}14`,
-                }}>
-                <Text style={{ fontWeight: '800', color: theme.headerText }}>Link para copiar</Text>
-                <Text selectable style={{ color: theme.cadastroAction, fontWeight: '700' }}>
-                  {linkPagamentoGerado}
-                </Text>
-              </View>
-            ) : null}
-            {reuniaoErro && pagamentoAberto ? <Text style={{ color: theme.error }}>{reuniaoErro}</Text> : null}
-            <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 10, flexShrink: 0 }}>
               <SecondaryButton label="Fechar" onPress={() => setPagamentoAberto(false)} style={{ flex: 1 }} />
               {linkPagamentoGerado ? (
                 <PrimaryButton
                   label="Copiar link"
                   onPress={() => void copiarTexto(linkPagamentoGerado).then((ok) => {
-                    setReuniaoMsg(ok ? 'Link copiado.' : 'Selecione o link e copie.');
+                    const msg = ok ? 'Link copiado.' : 'Selecione o link e copie.';
+                    setAvisoPagamentoErro(!ok);
+                    setAvisoPagamento(msg);
+                    setReuniaoMsg(msg);
                   })}
                   style={{ flex: 1 }}
                 />
