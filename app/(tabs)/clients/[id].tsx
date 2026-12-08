@@ -779,7 +779,7 @@ export default function ClientDetailScreen() {
         <SectionTitle>Implantação, reuniões e consultoria</SectionTitle>
         <Text style={{ color: theme.textMuted, fontSize: 13, marginBottom: 8 }}>
           Cobrança única, fora da mensalidade: implantação {formatBRLFromReais(precosReuniao.precoImplantacao)} (
-          {precosReuniao.reunioesPorImplantacao} reuniões) · avulsa {formatBRLFromReais(precosReuniao.precoAvulsa)} cada ·
+          {precosReuniao.reunioesPorImplantacao} reuniões, cartão em até 3x sem juros) · avulsa {formatBRLFromReais(precosReuniao.precoAvulsa)} cada ·
           consultoria {formatBRLFromReais(PRECO_CONSULTORIA)} ({HORAS_CONSULTORIA_MES}h/mês, sem parcela). Quem tem reunião
           aparece em Acompanhamento, Pendências e Agendamentos.
         </Text>

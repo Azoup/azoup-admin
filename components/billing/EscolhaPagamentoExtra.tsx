@@ -100,7 +100,7 @@ export function EscolhaPagamentoExtra({
     {
       id: 'implantacao',
       titulo: `Implantação · ${formatBRLFromReais(precoImplantacao)}`,
-      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal.`,
+      detalhe: `${reunioesPacote} reuniões. Cobrança única, fora do mensal. No cartão, até 3x sem juros.`,
     },
     {
       id: 'avulsa',

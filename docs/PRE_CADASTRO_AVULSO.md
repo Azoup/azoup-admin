@@ -26,7 +26,7 @@ O link do convite cobra só a assinatura do sistema. Implantação, reunião avu
 
 No card do convite, **Novo pagamento** gera outro link no Asaas, um por vez:
 
-- Implantação: R$ 1.200, 5 reuniões, pagamento único.
+- Implantação: R$ 1.200, 5 reuniões, pagamento único. No cartão, até 3x sem juros. PIX e boleto seguem à vista.
 - Reunião avulsa: quantidade × R$ 300, pagamento único.
 - Consultoria: R$ 4.320 à vista, sem parcela e sem mensalidade, com direito a 24 horas por mês. Para mais consultoria, outro link.
 

@@ -3,7 +3,7 @@
 ## Regras
 
 - Cobrança **única** no Asaas (não entra no mensal):
-  - Implantação **R$ 1.200** → **5** créditos
+  - Implantação **R$ 1.200** → **5** créditos. No cartão, o cliente escolhe até **3x sem juros** (PIX e boleto seguem à vista). Reunião avulsa e consultoria não parcelam.
   - Reunião avulsa **R$ 300** cada → quantidade × crédito
   - Consultoria **R$ 4.320** → **24h/mês**, sem parcela e sem mensalidade. Outro pacote = outro link.
 - Clientes **já existentes** na migration: `tem_reuniao`, `reunioes_ilimitadas` e `implantacao_contratada` = true (não consomem saldo).

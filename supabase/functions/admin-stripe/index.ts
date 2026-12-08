@@ -2189,6 +2189,81 @@ serve(async (req) => {
       return s === 'RECEIVED' || s === 'CONFIRMED' || s === 'RECEIVED_IN_CASH';
     }
 
+    /** Até 3x, cada parcela com no mínimo R$ 5. Abaixo disso a implantação fica à vista. */
+    function parcelasImplantacao(valor: number): number {
+      const limite = Math.min(3, Math.floor(valor / 5));
+      return limite >= 2 ? limite : 1;
+    }
+
+    async function criarCobrancaAvulsaAsaas(params: {
+      tipo: string;
+      valor: number;
+      descricao: string;
+      externalReference: string;
+      customerId?: string | null;
+    }): Promise<{ id: string; invoiceUrl: string | null; bankSlipUrl: string | null; status: string | null }> {
+      const parcelas = params.tipo === 'implantacao' ? parcelasImplantacao(params.valor) : 1;
+      if (params.tipo === 'implantacao' && parcelas >= 2) {
+        const link = await asaasRequest('POST', '/paymentLinks', {
+          name: 'Implantação Azoup',
+          description: params.descricao,
+          value: params.valor,
+          billingType: 'UNDEFINED',
+          chargeType: 'INSTALLMENT',
+          maxInstallmentCount: parcelas,
+          dueDateLimitDays: 3,
+          externalReference: params.externalReference,
+          notificationEnabled: true,
+          limit: 1,
+        });
+        const id = `${link.id ?? ''}`.trim();
+        const url = `${link.url ?? ''}`.trim();
+        if (!id || !url) throw new Error('Asaas não retornou o link de parcelamento da implantação.');
+        return { id, invoiceUrl: url, bankSlipUrl: null, status: 'PENDING' };
+      }
+      const customerId = `${params.customerId ?? ''}`.trim();
+      if (!customerId) throw new Error('Cliente Asaas ausente para esta cobrança.');
+      const due = new Date();
+      due.setDate(due.getDate() + 3);
+      const payment = await asaasRequest('POST', '/payments', {
+        customer: customerId,
+        billingType: 'UNDEFINED',
+        value: params.valor,
+        dueDate: due.toISOString().slice(0, 10),
+        description: params.descricao,
+        externalReference: params.externalReference,
+      });
+      const paymentId = `${payment.id ?? ''}`.trim();
+      if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
+      const urls = await urlsDoPagamentoAsaas(payment);
+      return {
+        id: paymentId,
+        invoiceUrl: urls.invoiceUrl,
+        bankSlipUrl: urls.bankSlipUrl,
+        status: `${payment.status ?? ''}` || null,
+      };
+    }
+
+    async function localizarPagamentoAsaas(asaasId: string): Promise<Record<string, unknown>> {
+      const id = asaasId.trim();
+      if (!id) throw new Error('Link sem pagamento no Asaas.');
+      if (id.startsWith('pay_')) {
+        return await asaasRequest('GET', `/payments/${encodeURIComponent(id)}`);
+      }
+      const link = await asaasRequest('GET', `/paymentLinks/${encodeURIComponent(id)}`);
+      const ref = `${link.externalReference ?? ''}`.trim();
+      if (!ref) throw new Error('O link da implantação não tem referência para localizar o pagamento.');
+      const listed = await asaasRequest(
+        'GET',
+        `/payments?externalReference=${encodeURIComponent(ref)}&limit=12`,
+      );
+      const payments = Array.isArray(listed.data) ? (listed.data as Record<string, unknown>[]) : [];
+      const pago = payments.find((item) => asaasPago(item.status));
+      if (pago) return pago;
+      if (payments[0]) return payments[0];
+      throw new Error('Pagamento ainda não confirmado no Asaas. O cliente precisa concluir o link.');
+    }
+
     async function obterPrecosReuniao() {
       const { data } = await supabaseAdmin.from('admin_billing_settings').select('*').limit(1).maybeSingle();
       const row = (data ?? {}) as Record<string, unknown>;
@@ -2553,7 +2628,7 @@ serve(async (req) => {
       let horas = 0;
       if (tipo === 'implantacao') {
         valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura.`;
+        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. Cartão em até 3x sem juros.`;
       } else if (tipo === 'avulsa') {
         valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
         descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único, separado da assinatura.`;
@@ -2592,22 +2667,17 @@ serve(async (req) => {
           if (!customerId) throw erroCliente;
         }
       }
-      if (!customerId) throw new Error('Asaas não retornou o cliente do link.');
-      const due = new Date();
-      due.setDate(due.getDate() + 3);
-      const payment = await asaasRequest('POST', '/payments', {
-        customer: customerId,
-        billingType: 'UNDEFINED',
-        value: valor,
-        dueDate: due.toISOString().slice(0, 10),
-        description: descricao,
+      if (!customerId && tipo !== 'implantacao') throw new Error('Asaas não retornou o cliente do link.');
+      const cobranca = await criarCobrancaAvulsaAsaas({
+        tipo,
+        valor,
+        descricao,
         externalReference: `painel_${tipo}_${preId}_${Date.now()}`,
+        customerId,
       });
-      const paymentId = `${payment.id ?? ''}`.trim();
-      if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
-      const urls = await urlsDoPagamentoAsaas(payment);
-      const invoiceUrl = urls.invoiceUrl;
-      const bankSlipUrl = urls.bankSlipUrl;
+      const paymentId = cobranca.id;
+      const invoiceUrl = cobranca.invoiceUrl;
+      const bankSlipUrl = cobranca.bankSlipUrl;
       const { data: gravado, error: gravaErro } = await supabaseAdmin
         .from('admin_links_pagamento')
         .insert({
@@ -2619,7 +2689,7 @@ serve(async (req) => {
           asaas_payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
-          status: `${payment.status ?? ''}` || null,
+          status: cobranca.status,
           criado_por_admin: `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null,
         } as never)
         .select('*')
@@ -2631,7 +2701,7 @@ serve(async (req) => {
           payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
-          status: payment.status ?? null,
+          status: cobranca.status,
           tipo,
           quantidade,
           valor,
@@ -2661,7 +2731,7 @@ serve(async (req) => {
       let horas = 0;
       if (tipo === 'implantacao') {
         valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura.`;
+        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. Cartão em até 3x sem juros.`;
       } else if (tipo === 'avulsa') {
         valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
         descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único, separado da assinatura.`;
@@ -2674,22 +2744,17 @@ serve(async (req) => {
       if (tipo === 'implantacao' && cliente.implantacao_contratada === true) {
         throw new Error('Este cliente já tem implantação contratada.');
       }
-      const due = new Date();
-      due.setDate(due.getDate() + 3);
-      const payment = await asaasRequest('POST', '/payments', {
-        customer: customerId,
-        billingType: 'UNDEFINED',
-        value: valor,
-        dueDate: due.toISOString().slice(0, 10),
-        description: descricao,
+      const cobranca = await criarCobrancaAvulsaAsaas({
+        tipo,
+        valor,
+        descricao,
         externalReference: `painel_${tipo}_${clienteId}_${Date.now()}`,
+        customerId,
       });
-      const paymentId = `${payment.id ?? ''}`.trim();
-      if (!paymentId) throw new Error('Asaas não retornou o pagamento.');
-      const urls = await urlsDoPagamentoAsaas(payment);
-      const invoiceUrl = urls.invoiceUrl;
-      const bankSlipUrl = urls.bankSlipUrl;
-      const pago = asaasPago(payment.status);
+      const paymentId = cobranca.id;
+      const invoiceUrl = cobranca.invoiceUrl;
+      const bankSlipUrl = cobranca.bankSlipUrl;
+      const pago = asaasPago(cobranca.status);
       const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
       const { data: gravado, error: gravaErro } = await supabaseAdmin
         .from('admin_cliente_links_pagamento')
@@ -2702,7 +2767,7 @@ serve(async (req) => {
           asaas_payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
-          status: `${payment.status ?? ''}` || null,
+          status: cobranca.status,
           confirmado_em: null,
           criado_por_admin: adminEmail,
         } as never)
@@ -2740,7 +2805,7 @@ serve(async (req) => {
           payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
-          status: payment.status ?? null,
+          status: cobranca.status,
           tipo,
           quantidade,
           valor,
@@ -2781,7 +2846,8 @@ serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const payment = await asaasRequest('GET', `/payments/${encodeURIComponent(paymentId)}`);
+      const payment = await localizarPagamentoAsaas(paymentId);
+      const pagoId = `${payment.id ?? ''}`.trim() || paymentId;
       if (!asaasPago(payment.status)) {
         throw new Error(`Pagamento ainda não confirmado no Asaas (status: ${payment.status ?? '—'}).`);
       }
@@ -2789,7 +2855,7 @@ serve(async (req) => {
       const lib = await liberarCreditoPagamento({
         clienteId,
         tipo,
-        paymentId,
+        paymentId: pagoId,
         quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
         horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
         adminEmail,
@@ -2798,6 +2864,7 @@ serve(async (req) => {
         .from('admin_cliente_links_pagamento')
         .update({
           status: `${payment.status ?? ''}` || null,
+          asaas_payment_id: pagoId,
           confirmado_em: new Date().toISOString(),
         } as never)
         .eq('id', linkId);
@@ -2818,14 +2885,15 @@ serve(async (req) => {
       const tipoRaw = `${body.payload?.tipo ?? ''}`.trim();
       const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
       if (!clienteId || !paymentId) throw new Error('Cliente ou pagamento inválido.');
-      const payment = await asaasRequest('GET', `/payments/${encodeURIComponent(paymentId)}`);
+      const payment = await localizarPagamentoAsaas(paymentId);
+      const pagoId = `${payment.id ?? ''}`.trim() || paymentId;
       if (!asaasPago(payment.status)) {
         throw new Error(`Pagamento ainda não confirmado no Asaas (status: ${payment.status ?? '—'}).`);
       }
       const lib = await liberarCreditoPagamento({
         clienteId,
         tipo,
-        paymentId,
+        paymentId: pagoId,
         quantidade: Math.max(1, Math.floor(Number(body.payload?.quantidade) || 1)),
         horas: Math.max(0, Math.floor(Number(body.payload?.horas) || 0)) || undefined,
         adminEmail: `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null,
