@@ -10,3 +10,7 @@ verify_jwt = false
 # O painel envia o JWT, mas a conferência do admin fica dentro da função.
 [functions.digisac-historico]
 verify_jwt = false
+
+# O Asaas avisa o pagamento da implantação sem JWT. As outras operações continuam exigindo sessão de admin.
+[functions.admin-stripe]
+verify_jwt = false

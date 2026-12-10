@@ -835,21 +835,33 @@ serve(async (req) => {
       throw new Error('Variáveis de ambiente Stripe/Supabase ausentes na função.');
     }
 
+    const supabaseAdmin = createClient(supabaseUrl, serviceRole);
+    const tokenAsaas = `${req.headers.get('asaas-access-token') ?? ''}`.trim();
+    const webhookAsaas = tokenAsaas.length > 0;
+    if (webhookAsaas) {
+      const esperado = `${Deno.env.get('ASAAS_WEBHOOK_TOKEN') ?? ''}`.trim();
+      if (!esperado || tokenAsaas !== esperado) {
+        return new Response(JSON.stringify({ error: 'Webhook não autorizado' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
     const authHeader = req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
+    if (!webhookAsaas && !authHeader?.startsWith('Bearer ')) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    const jwt = authHeader.replace('Bearer ', '').trim();
-    const supabaseAdmin = createClient(supabaseUrl, serviceRole);
+    const jwt = webhookAsaas ? '' : authHeader!.replace('Bearer ', '').trim();
 
     let user = null;
     let userErr: { message?: string } | null = null;
 
-    if (anonKey) {
+    if (!webhookAsaas && anonKey && authHeader) {
       const supabaseAuth = createClient(supabaseUrl, anonKey, {
         global: { headers: { Authorization: authHeader } },
       });
@@ -858,34 +870,43 @@ serve(async (req) => {
       userErr = authResult.error;
     }
 
-    if (!user) {
+    if (!webhookAsaas && !user) {
       const adminAuthResult = await supabaseAdmin.auth.getUser(jwt);
       user = adminAuthResult.data.user;
       userErr = adminAuthResult.error ?? userErr;
     }
 
-    if (userErr || !user) {
+    if (!webhookAsaas && (userErr || !user)) {
       return new Response(JSON.stringify({ error: 'Token inválido' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    const { data: adminRow, error: adminErr } = await supabaseAdmin
-      .from('admin_users')
-      .select('id,role,active,email,telas_acesso')
-      .ilike('email', `${user.email ?? ''}`.trim())
-      .eq('active', true)
-      .maybeSingle();
+    const { data: adminRow, error: adminErr } = webhookAsaas
+      ? { data: { id: null, role: 'owner', active: true, email: 'asaas-webhook', telas_acesso: [] }, error: null }
+      : await supabaseAdmin
+          .from('admin_users')
+          .select('id,role,active,email,telas_acesso')
+          .ilike('email', `${user?.email ?? ''}`.trim())
+          .eq('active', true)
+          .maybeSingle();
 
-    if (adminErr || !adminRow) {
+    if (!webhookAsaas && (adminErr || !adminRow)) {
       return new Response(JSON.stringify({ error: 'Permissão negada' }), {
         status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    const body = (await req.json()) as { op?: string; payload?: Record<string, unknown> };
+    const bruto = (await req.json()) as Record<string, unknown>;
+    if (webhookAsaas) {
+      const resultado = await aplicarPagamentoAdicionalAsaas(bruto);
+      return new Response(JSON.stringify(resultado), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = bruto as { op?: string; payload?: Record<string, unknown> };
 
     if (body.op === 'get_admin_profile') {
       return new Response(JSON.stringify({ admin_profile: adminRow }), {
@@ -2497,6 +2518,77 @@ serve(async (req) => {
         .eq('id', params.linkId);
       if (error) throw error;
       return { liberado, cliente };
+    }
+
+    async function aplicarPagamentoAdicionalAsaas(evento: Record<string, unknown>) {
+      const nome = `${evento.event ?? ''}`.trim();
+      const aceito = nome === 'PAYMENT_RECEIVED' || nome === 'PAYMENT_CONFIRMED' || nome === 'PAYMENT_RECEIVED_IN_CASH';
+      const payment = (evento.payment ?? {}) as Record<string, unknown>;
+      const ref = `${payment.externalReference ?? ''}`.trim();
+      if (!aceito || !asaasPago(payment.status) || !ref.startsWith('painel_')) {
+        return { ok: true, ignorado: true };
+      }
+      const partes = /^painel_(implantacao|avulsa|consultoria)_([0-9a-f-]{36})/i.exec(ref);
+      const tipoRef = partes?.[1] === 'avulsa' || partes?.[1] === 'consultoria' ? partes[1] : partes?.[1] === 'implantacao' ? 'implantacao' : '';
+      const idRef = `${partes?.[2] ?? ''}`.trim();
+      const idsBusca = [`${payment.paymentLink ?? ''}`.trim(), `${payment.id ?? ''}`.trim()].filter(Boolean);
+
+      async function acharLink(tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento') {
+        for (const idAsaas of idsBusca) {
+          const { data, error } = await supabaseAdmin.from(tabela).select('*').eq('asaas_payment_id', idAsaas).limit(1);
+          if (error) throw error;
+          if (data?.[0]) return data[0] as Record<string, unknown>;
+        }
+        if (!idRef || !tipoRef) return null;
+        const coluna = tabela === 'admin_cliente_links_pagamento' ? 'cliente_id' : 'pre_cadastro_id';
+        const { data, error } = await supabaseAdmin
+          .from(tabela)
+          .select('*')
+          .eq(coluna, idRef)
+          .eq('tipo', tipoRef)
+          .is('confirmado_em', null)
+          .order('criado_em', { ascending: false })
+          .limit(1);
+        if (error) throw error;
+        return (data?.[0] as Record<string, unknown> | undefined) ?? null;
+      }
+
+      let tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento' = 'admin_cliente_links_pagamento';
+      let row = await acharLink(tabela);
+      if (!row) {
+        tabela = 'admin_links_pagamento';
+        row = await acharLink(tabela);
+      }
+      if (!row) return { ok: true, ignorado: true };
+      if (`${row.confirmado_em ?? ''}`.trim()) return { ok: true, ja_confirmado: true };
+
+      let clienteId = tabela === 'admin_cliente_links_pagamento' ? `${row.cliente_id ?? ''}`.trim() : '';
+      if (!clienteId) {
+        const preId = `${row.pre_cadastro_id ?? idRef}`.trim();
+        const { data: convite, error } = await supabaseAdmin
+          .from('admin_pre_cadastros')
+          .select('cliente_id')
+          .eq('id', preId)
+          .maybeSingle();
+        if (error) throw error;
+        clienteId = `${(convite as { cliente_id?: string } | null)?.cliente_id ?? ''}`.trim();
+      }
+      if (!clienteId) return { ok: true, aguardando_cliente: true };
+
+      const tipoRaw = `${row.tipo ?? tipoRef}`.trim();
+      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
+      const lib = await registrarPagamentoAdicional({
+        clienteId,
+        tabela,
+        linkId: `${row.id ?? ''}`.trim(),
+        tipo,
+        payment,
+        paymentIdFallback: `${payment.id ?? row.asaas_payment_id ?? ''}`.trim(),
+        quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
+        horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
+        adminEmail: 'asaas-webhook',
+      });
+      return { ok: true, liberado: lib.liberado, tipo, cliente_id: clienteId };
     }
 
     async function dispararMensagemReuniao(clienteId: string) {

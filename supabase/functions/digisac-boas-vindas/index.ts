@@ -422,7 +422,11 @@ serve(async (req) => {
 
   try {
     const secret = req.headers.get('x-webhook-secret') ?? '';
-    if (!secret || secret !== env('DIGISAC_WEBHOOK_SECRET')) {
+    const bearer = `${req.headers.get('Authorization') ?? ''}`.replace(/^Bearer\s+/i, '').trim();
+    const serviceRole = `${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''}`.trim();
+    const webhookOk = Boolean(secret) && secret === env('DIGISAC_WEBHOOK_SECRET');
+    const servicoOk = Boolean(serviceRole) && bearer === serviceRole;
+    if (!webhookOk && !servicoOk) {
       return json({ error: 'Webhook não autorizado' }, 401);
     }
 
