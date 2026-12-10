@@ -12,6 +12,7 @@ import {
   baixarCreditoReuniaoViaFunction,
   confirmarLinkPagamentoClienteViaFunction,
   confirmarPagamentoReuniaoViaFunction,
+  sincronizarAdicionaisClienteViaFunction,
   criarCobrancaImplantacaoViaFunction,
   criarCobrancaReuniaoAvulsaViaFunction,
   criarLinkPagamentoClienteViaFunction,
@@ -124,10 +125,83 @@ export type LinkPagamentoCliente = {
   status?: string | null;
   confirmado_em?: string | null;
   criado_em?: string | null;
+  /** `convite` = link gerado no pré-cadastro e ligado a este cliente. */
+  origem?: 'cliente' | 'convite';
 };
 
 export function linkPagamentoClienteConfirmado(link: Pick<LinkPagamentoCliente, 'confirmado_em'>): boolean {
   return `${link.confirmado_em ?? ''}`.trim().length > 0;
+}
+
+function ultimaDataAdicional(
+  tipo: string,
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>,
+  creditos: Array<{ motivo: string; created_at?: string | null }>,
+): string {
+  const datas = [
+    ...links
+      .filter((link) => link.tipo === tipo && `${link.confirmado_em ?? ''}`.trim())
+      .map((link) => `${link.confirmado_em}`.trim()),
+    ...creditos
+      .filter((item) => item.motivo === tipo && `${item.created_at ?? ''}`.trim())
+      .map((item) => `${item.created_at}`.trim()),
+  ].sort();
+  return datas[datas.length - 1] ?? '';
+}
+
+function adicionalAguardando(
+  tipo: string,
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>,
+): boolean {
+  return links.some((link) => link.tipo === tipo && !`${link.confirmado_em ?? ''}`.trim());
+}
+
+/** Quais adicionais o cliente já pagou e a data do pagamento, para a ficha. */
+export function resumoAdicionaisNaFicha(input: {
+  cliente?: ClienteAzoupRow | null;
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>;
+  creditos: Array<{ motivo: string; created_at?: string | null }>;
+  formatarData: (iso: string) => string;
+}): { quais: string; implantacao: string; avulsa: string; consultoria: string } {
+  const pagos: string[] = [];
+  if (input.cliente?.implantacao_contratada === true) pagos.push('Implantação');
+  if (Math.max(0, Math.floor(Number(input.cliente?.reunioes_avulsas_contratadas) || 0)) > 0) pagos.push('Reunião avulsa');
+  if (input.cliente?.consultoria_contratada === true) pagos.push('Consultoria');
+
+  const quando = (tipo: 'implantacao' | 'avulsa' | 'consultoria') => {
+    const iso = ultimaDataAdicional(tipo, input.links, input.creditos);
+    return iso ? input.formatarData(iso) : '';
+  };
+  const implantacaoData = quando('implantacao');
+  const avulsaData = quando('avulsa');
+  const consultoriaData = quando('consultoria');
+  const avulsas = Math.max(0, Math.floor(Number(input.cliente?.reunioes_avulsas_contratadas) || 0));
+  const horas = Math.max(0, Math.floor(Number(input.cliente?.consultoria_horas_mes) || 0));
+  const contratos = Math.max(0, Math.floor(Number(input.cliente?.consultoria_contratos) || 0));
+
+  return {
+    quais: pagos.length ? pagos.join(' · ') : 'Nenhum',
+    implantacao:
+      input.cliente?.implantacao_contratada === true
+        ? implantacaoData
+          ? `Paga em ${implantacaoData}`
+          : 'Contratada'
+        : adicionalAguardando('implantacao', input.links)
+          ? 'Aguardando pagamento'
+          : 'Não contratada',
+    avulsa:
+      avulsas > 0
+        ? `${avulsas} ${avulsas === 1 ? 'reunião' : 'reuniões'}${avulsaData ? ` · paga em ${avulsaData}` : ''}`
+        : adicionalAguardando('avulsa', input.links)
+          ? 'Aguardando pagamento'
+          : 'Não contratou',
+    consultoria:
+      input.cliente?.consultoria_contratada === true
+        ? `${contratos || 1} ${(contratos || 1) === 1 ? 'contrato' : 'contratos'} · ${horas || HORAS_CONSULTORIA_MES}h${consultoriaData ? ` · paga em ${consultoriaData}` : ''}${adicionalAguardando('consultoria', input.links) ? ' · outro link aguardando' : ''}`
+        : adicionalAguardando('consultoria', input.links)
+          ? 'Aguardando pagamento'
+          : 'Não contratada',
+  };
 }
 
 export function rotuloContratacoesCliente(cliente?: ClienteAzoupRow | null): {
@@ -163,7 +237,40 @@ export async function listarLinksPagamentoCliente(clienteId: string): Promise<Li
     if (/admin_cliente_links_pagamento|schema cache|does not exist/i.test(error.message)) return [];
     throw new Error(error.message);
   }
-  return (data ?? []) as LinkPagamentoCliente[];
+  return ((data ?? []) as LinkPagamentoCliente[]).map((link) => ({ ...link, origem: 'cliente' as const }));
+}
+
+export async function listarLinksPagamentoConviteDoCliente(clienteId: string): Promise<LinkPagamentoCliente[]> {
+  const { data: convites, error: erroConvite } = await supabase
+    .from('admin_pre_cadastros')
+    .select('id')
+    .eq('cliente_id', clienteId);
+  if (erroConvite) throw new Error(erroConvite.message);
+  const ids = (convites ?? []).map((item) => `${(item as { id?: string }).id ?? ''}`.trim()).filter(Boolean);
+  if (!ids.length) return [];
+  const selecionar =
+    'id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em';
+  const { data, error } = await supabase
+    .from('admin_links_pagamento')
+    .select(selecionar)
+    .in('pre_cadastro_id', ids)
+    .order('criado_em', { ascending: false });
+  if (error) {
+    if (/admin_links_pagamento|confirmado_em|schema cache|does not exist/i.test(error.message)) return [];
+    throw new Error(error.message);
+  }
+  return ((data ?? []) as Array<Omit<LinkPagamentoCliente, 'cliente_id' | 'origem'>>).map((link) => ({
+    ...link,
+    cliente_id: clienteId,
+    origem: 'convite' as const,
+  }));
+}
+
+export async function sincronizarAdicionaisCliente(params: { clienteId: string; adminEmail?: string | null }) {
+  return sincronizarAdicionaisClienteViaFunction({
+    cliente_id: params.clienteId,
+    updated_by_admin: params.adminEmail ?? null,
+  });
 }
 
 export async function criarLinkPagamentoCliente(params: {

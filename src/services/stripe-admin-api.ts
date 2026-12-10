@@ -449,6 +449,16 @@ export async function confirmarLinkPagamentoClienteViaFunction(payload: {
   return invoke<{ cliente: Record<string, unknown>; liberado: boolean }>('confirmar_link_pagamento_cliente', payload);
 }
 
+export async function sincronizarAdicionaisClienteViaFunction(payload: {
+  cliente_id: string;
+  updated_by_admin?: string | null;
+}) {
+  return invoke<{ atualizados: number; cliente: Record<string, unknown> | null }>(
+    'sincronizar_adicionais_cliente',
+    payload,
+  );
+}
+
 export async function confirmarPagamentoReuniaoViaFunction(payload: {
   cliente_id: string;
   payment_id: string;

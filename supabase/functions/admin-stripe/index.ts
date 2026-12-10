@@ -2209,6 +2209,22 @@ serve(async (req) => {
       return s === 'RECEIVED' || s === 'CONFIRMED' || s === 'RECEIVED_IN_CASH';
     }
 
+    /** Data do pagamento no Asaas. paymentDate vem só como dia; o meio-dia em Brasília evita virar o dia anterior. */
+    function instantePagamentoAsaas(payment: Record<string, unknown>): string {
+      const confirmado = `${payment.confirmedDate ?? payment.creditDate ?? ''}`.trim();
+      if (confirmado) {
+        const data = new Date(confirmado);
+        if (!Number.isNaN(data.getTime())) return data.toISOString();
+      }
+      const dia = `${payment.paymentDate ?? payment.clientPaymentDate ?? ''}`.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dia)) return `${dia}T12:00:00-03:00`;
+      if (dia) {
+        const data = new Date(dia);
+        if (!Number.isNaN(data.getTime())) return data.toISOString();
+      }
+      return new Date().toISOString();
+    }
+
     /** Até 3x, cada parcela com no mínimo R$ 5. Abaixo disso a implantação fica à vista. */
     function parcelasImplantacao(valor: number): number {
       const limite = Math.min(3, Math.floor(valor / 5));
@@ -2438,6 +2454,49 @@ serve(async (req) => {
         await dispararMensagemReuniao(params.clienteId);
       }
       return { cliente: clienteAtual, liberado: true };
+    }
+
+    async function registrarPagamentoAdicional(params: {
+      clienteId: string;
+      tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento';
+      linkId: string;
+      tipo: 'implantacao' | 'avulsa' | 'consultoria';
+      payment: Record<string, unknown>;
+      paymentIdFallback: string;
+      quantidade: number;
+      horas: number;
+      adminEmail: string | null;
+    }): Promise<{ liberado: boolean; cliente: Record<string, unknown> }> {
+      const pagoId = `${params.payment.id ?? ''}`.trim() || params.paymentIdFallback;
+      let cliente: Record<string, unknown> = {};
+      let liberado = false;
+      try {
+        const lib = await liberarCreditoPagamento({
+          clienteId: params.clienteId,
+          tipo: params.tipo,
+          paymentId: pagoId,
+          quantidade: params.quantidade,
+          horas: params.horas,
+          adminEmail: params.adminEmail,
+        });
+        cliente = lib.cliente;
+        liberado = lib.liberado;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : '';
+        if (!/já tem implantação contratada/i.test(msg)) throw e;
+        const { data: atual } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', params.clienteId).maybeSingle();
+        cliente = (atual as Record<string, unknown>) ?? {};
+      }
+      const { error } = await supabaseAdmin
+        .from(params.tabela)
+        .update({
+          status: `${params.payment.status ?? ''}` || null,
+          asaas_payment_id: pagoId,
+          confirmado_em: instantePagamentoAsaas(params.payment),
+        } as never)
+        .eq('id', params.linkId);
+      if (error) throw error;
+      return { liberado, cliente };
     }
 
     async function dispararMensagemReuniao(clienteId: string) {
@@ -2831,6 +2890,104 @@ serve(async (req) => {
       );
     }
 
+    async function localizarLinkAdicionalCliente(clienteId: string, linkId: string): Promise<{
+      tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento';
+      row: Record<string, unknown>;
+    } | null> {
+      const { data: daFicha, error: erroFicha } = await supabaseAdmin
+        .from('admin_cliente_links_pagamento')
+        .select('*')
+        .eq('id', linkId)
+        .eq('cliente_id', clienteId)
+        .maybeSingle();
+      if (erroFicha) throw erroFicha;
+      if (daFicha) return { tabela: 'admin_cliente_links_pagamento', row: daFicha as Record<string, unknown> };
+
+      const { data: doConvite, error: erroConvite } = await supabaseAdmin
+        .from('admin_links_pagamento')
+        .select('*')
+        .eq('id', linkId)
+        .maybeSingle();
+      if (erroConvite) throw erroConvite;
+      if (!doConvite) return null;
+      const preId = `${(doConvite as { pre_cadastro_id?: string }).pre_cadastro_id ?? ''}`.trim();
+      if (!preId) return null;
+      const { data: convite, error: erroPre } = await supabaseAdmin
+        .from('admin_pre_cadastros')
+        .select('id,cliente_id')
+        .eq('id', preId)
+        .maybeSingle();
+      if (erroPre) throw erroPre;
+      if (`${(convite as { cliente_id?: string } | null)?.cliente_id ?? ''}` !== clienteId) return null;
+      return { tabela: 'admin_links_pagamento', row: doConvite as Record<string, unknown> };
+    }
+
+    if (body.op === 'sincronizar_adicionais_cliente') {
+      if (!['owner', 'manager'].includes(`${adminRow.role}`)) {
+        return new Response(JSON.stringify({ error: 'Permissão negada' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
+      if (!clienteId) throw new Error('Cliente inválido.');
+      const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
+      const pendentes: Array<{ tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento'; row: Record<string, unknown> }> = [];
+      const { data: linksFicha, error: erroFicha } = await supabaseAdmin
+        .from('admin_cliente_links_pagamento')
+        .select('*')
+        .eq('cliente_id', clienteId)
+        .is('confirmado_em', null);
+      if (erroFicha && !/admin_cliente_links_pagamento|schema cache|does not exist/i.test(erroFicha.message)) throw erroFicha;
+      for (const row of linksFicha ?? []) pendentes.push({ tabela: 'admin_cliente_links_pagamento', row: row as Record<string, unknown> });
+
+      const { data: convites, error: erroConvites } = await supabaseAdmin
+        .from('admin_pre_cadastros')
+        .select('id')
+        .eq('cliente_id', clienteId);
+      if (erroConvites) throw erroConvites;
+      const preIds = (convites ?? []).map((item) => `${(item as { id?: string }).id ?? ''}`.trim()).filter(Boolean);
+      if (preIds.length) {
+        const { data: linksConvite, error: erroLinks } = await supabaseAdmin
+          .from('admin_links_pagamento')
+          .select('*')
+          .in('pre_cadastro_id', preIds)
+          .is('confirmado_em', null);
+        if (erroLinks && !/confirmado_em|schema cache|does not exist/i.test(erroLinks.message)) throw erroLinks;
+        for (const row of linksConvite ?? []) pendentes.push({ tabela: 'admin_links_pagamento', row: row as Record<string, unknown> });
+      }
+
+      let atualizados = 0;
+      for (const item of pendentes) {
+        const paymentId = `${item.row.asaas_payment_id ?? ''}`.trim();
+        if (!paymentId) continue;
+        try {
+          const payment = await localizarPagamentoAsaas(paymentId);
+          if (!asaasPago(payment.status)) continue;
+          const tipoRaw = `${item.row.tipo ?? ''}`.trim();
+          const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
+          await registrarPagamentoAdicional({
+            clienteId,
+            tabela: item.tabela,
+            linkId: `${item.row.id ?? ''}`.trim(),
+            tipo,
+            payment,
+            paymentIdFallback: paymentId,
+            quantidade: Math.max(1, Math.floor(Number(item.row.quantidade) || 1)),
+            horas: Math.max(0, Math.floor(Number(item.row.consultoria_horas_mes) || 0)),
+            adminEmail,
+          });
+          atualizados += 1;
+        } catch {
+          // Link ainda sem cobrança paga no Asaas.
+        }
+      }
+      const { data: cliente } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', clienteId).maybeSingle();
+      return new Response(JSON.stringify({ atualizados, cliente: cliente ?? null }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     if (body.op === 'confirmar_link_pagamento_cliente') {
       if (!['owner', 'manager'].includes(`${adminRow.role}`)) {
         return new Response(JSON.stringify({ error: 'Permissão negada' }), {
@@ -2841,47 +2998,35 @@ serve(async (req) => {
       const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
       const linkId = `${body.payload?.link_id ?? ''}`.trim();
       if (!clienteId || !linkId) throw new Error('Cliente ou link inválido.');
-      const { data: link, error: linkErro } = await supabaseAdmin
-        .from('admin_cliente_links_pagamento')
-        .select('*')
-        .eq('id', linkId)
-        .eq('cliente_id', clienteId)
-        .maybeSingle();
-      if (linkErro) throw linkErro;
-      if (!link) throw new Error('Link de pagamento não encontrado.');
-      const row = link as Record<string, unknown>;
+      const encontrado = await localizarLinkAdicionalCliente(clienteId, linkId);
+      if (!encontrado) throw new Error('Link de pagamento não encontrado.');
+      const row = encontrado.row;
       const paymentId = `${row.asaas_payment_id ?? ''}`.trim();
       if (!paymentId) throw new Error('Link sem pagamento no Asaas.');
       const tipoRaw = `${row.tipo ?? ''}`.trim();
       const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
       if (`${row.confirmado_em ?? ''}`.trim()) {
         const { data: atual } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', clienteId).maybeSingle();
-        return new Response(JSON.stringify({ cliente: atual, liberado: false, link }), {
+        return new Response(JSON.stringify({ cliente: atual, liberado: false, link: row }), {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
       const payment = await localizarPagamentoAsaas(paymentId);
-      const pagoId = `${payment.id ?? ''}`.trim() || paymentId;
       if (!asaasPago(payment.status)) {
         throw new Error(`Pagamento ainda não confirmado no Asaas (status: ${payment.status ?? '—'}).`);
       }
       const adminEmail = `${body.payload?.updated_by_admin ?? adminRow.email ?? ''}`.trim() || null;
-      const lib = await liberarCreditoPagamento({
+      const lib = await registrarPagamentoAdicional({
         clienteId,
+        tabela: encontrado.tabela,
+        linkId,
         tipo,
-        paymentId: pagoId,
+        payment,
+        paymentIdFallback: paymentId,
         quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
         horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
         adminEmail,
       });
-      await supabaseAdmin
-        .from('admin_cliente_links_pagamento')
-        .update({
-          status: `${payment.status ?? ''}` || null,
-          asaas_payment_id: pagoId,
-          confirmado_em: new Date().toISOString(),
-        } as never)
-        .eq('id', linkId);
       return new Response(JSON.stringify({ cliente: lib.cliente, liberado: lib.liberado }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

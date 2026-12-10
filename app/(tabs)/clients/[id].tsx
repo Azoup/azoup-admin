@@ -44,9 +44,11 @@ import {
   linkPagamentoClienteConfirmado,
   listarHistoricoCreditosReuniao,
   listarLinksPagamentoCliente,
+  listarLinksPagamentoConviteDoCliente,
   montarCobrancaReuniaoConvite,
   precosImplantacaoDeSettings,
-  rotuloContratacoesCliente,
+  resumoAdicionaisNaFicha,
+  sincronizarAdicionaisCliente,
   rotuloSaldoReunioes,
   type LinkPagamentoCliente,
   type TipoCobrancaReuniaoConvite,
@@ -81,6 +83,7 @@ import {
   dataHojeBrasil,
   formatBRLFromCentavos,
   formatBRLFromReais,
+  formatDataHoraBrasil,
   formatDateBR,
   formatDateTimeBR,
   formatYmdBR,
@@ -145,10 +148,30 @@ export default function ClientDetailScreen() {
     enabled: Boolean(id),
   });
 
+  const syncAdicionaisQ = useQuery({
+    queryKey: ['sincronizar_adicionais_cliente', id],
+    queryFn: () =>
+      sincronizarAdicionaisCliente({
+        clienteId: `${id}`,
+        adminEmail: adminProfile?.email ?? session?.user?.email ?? null,
+      }),
+    enabled: Boolean(id) && canEditLimits,
+    staleTime: 20_000,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+  const adicionaisConsultados = !canEditLimits || syncAdicionaisQ.isFetched || syncAdicionaisQ.isError;
+
   const linksClienteQ = useQuery({
     queryKey: ['admin_cliente_links_pagamento', id],
     queryFn: () => listarLinksPagamentoCliente(id),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && adicionaisConsultados,
+  });
+
+  const linksConviteQ = useQuery({
+    queryKey: ['admin_cliente_links_convite', id],
+    queryFn: () => listarLinksPagamentoConviteDoCliente(id),
+    enabled: Boolean(id) && adicionaisConsultados,
   });
 
   const settingsBillingQ = useQuery({
@@ -233,6 +256,17 @@ export default function ClientDetailScreen() {
       setObsCongelar('');
     }
   }, [data?.congelamento?.congelado, data?.congelamento?.data_retorno, data?.congelamento?.observacao]);
+
+  const adicionaisAtualizados = syncAdicionaisQ.data?.atualizados ?? 0;
+  useEffect(() => {
+    if (!id || adicionaisAtualizados < 1) return;
+    void qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
+    void qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
+    void qc.invalidateQueries({ queryKey: ['admin_cliente_links_pagamento', id] });
+    void qc.invalidateQueries({ queryKey: ['admin_cliente_links_convite', id] });
+    void qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
+    void qc.invalidateQueries({ queryKey: ['acompanhamento_clientes'] });
+  }, [adicionaisAtualizados, id, qc, syncAdicionaisQ.dataUpdatedAt]);
 
   const congelarMutation = useMutation({
     mutationFn: async () => {
@@ -355,10 +389,10 @@ export default function ClientDetailScreen() {
       );
       if (!url) setReuniaoErro('O pagamento foi criado, mas o Asaas não devolveu a URL para copiar.');
       pagamentoScrollRef.current?.scrollTo({ y: 0, animated: true });
-      setReuniaoMsg(
+        setReuniaoMsg(
         res.liberado
           ? 'Pagamento já confirmado. A ficha foi atualizada.'
-          : 'Link gerado, separado da mensalidade. A ficha marca a contratação depois da confirmação do pagamento.',
+          : 'Link gerado, separado da mensalidade. Quando o cliente pagar, a ficha mostra o adicional e a data.',
       );
       await registrarAuditoria(
         { id: adminProfile?.id, email: adminProfile?.email },
@@ -404,6 +438,7 @@ export default function ClientDetailScreen() {
       await qc.invalidateQueries({ queryKey: ['cliente_azoup_admin', id] });
       await qc.invalidateQueries({ queryKey: ['clientes_azoup_admin'] });
       await qc.invalidateQueries({ queryKey: ['admin_cliente_links_pagamento', id] });
+      await qc.invalidateQueries({ queryKey: ['admin_cliente_links_convite', id] });
       await qc.invalidateQueries({ queryKey: ['admin_cliente_reuniao_creditos', id] });
       await qc.invalidateQueries({ queryKey: ['acompanhamento_clientes'] });
     },
@@ -599,8 +634,15 @@ export default function ClientDetailScreen() {
       : metricas?.ultimo_acesso_fonte === 'atividade'
         ? 'atividade no ERP'
         : null;
-  const contratacoes = rotuloContratacoesCliente(data);
-  const linksPagamento = linksClienteQ.data ?? [];
+  const linksPagamento = [...(linksClienteQ.data ?? []), ...(linksConviteQ.data ?? [])].sort((a, b) =>
+    `${b.criado_em ?? ''}`.localeCompare(`${a.criado_em ?? ''}`),
+  );
+  const contratacoes = resumoAdicionaisNaFicha({
+    cliente: data,
+    links: linksPagamento,
+    creditos: creditosReuniaoQ.data ?? [],
+    formatarData: (iso) => formatDataHoraBrasil(iso),
+  });
   const paymentTemLink = (paymentId: string) =>
     linksPagamento.some((link) => `${link.asaas_payment_id ?? ''}`.trim() === paymentId);
   const implantacaoPendente =
@@ -798,9 +840,18 @@ export default function ClientDetailScreen() {
         ) : (
           <Meta label="Tem reunião" value={data.tem_reuniao === true ? 'Sim' : 'Não'} />
         )}
+        <Meta label="Adicionais pagos" value={contratacoes.quais} />
         <Meta label="Implantação" value={contratacoes.implantacao} />
         <Meta label="Reunião avulsa" value={contratacoes.avulsa} />
         <Meta label="Consultoria" value={contratacoes.consultoria} />
+        {syncAdicionaisQ.isFetching && linksPagamento.some((link) => !linkPagamentoClienteConfirmado(link)) ? (
+          <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 4 }}>Consultando pagamentos no Asaas…</Text>
+        ) : null}
+        {syncAdicionaisQ.isError ? (
+          <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 4 }}>
+            Não consegui consultar o Asaas agora. O que já estava pago continua nesta ficha.
+          </Text>
+        ) : null}
         <Meta label="Saldo de reuniões" value={rotuloSaldoReunioes(data)} />
         {linksPagamento.length > 0 ? (
           <View style={{ gap: 8, marginTop: 8 }}>
@@ -811,7 +862,11 @@ export default function ClientDetailScreen() {
               return (
                 <View key={link.id} style={{ gap: 4 }}>
                   <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
-                    {rotuloLinkCliente(link)} · {pago ? 'Pago' : 'Aguardando pagamento'}
+                    {rotuloLinkCliente(link)} ·{' '}
+                    {pago
+                      ? `Pago em ${formatDataHoraBrasil(link.confirmado_em)}`
+                      : 'Aguardando pagamento'}
+                    {link.origem === 'convite' ? ' · gerado no convite' : ''}
                   </Text>
                   {url ? (
                     <View style={{ flexDirection: 'row', gap: 12 }}>
