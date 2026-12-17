@@ -1,6 +1,6 @@
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -37,6 +37,8 @@ import {
   type TipoCobrancaReuniaoConvite,
 } from '@/src/services/repos/implantacao-reunioes-repo';
 import {
+  atualizarPreCadastro,
+  convitePodeEditar,
   excluirPreCadastro,
   inserirPreCadastro,
   listarLinksPagamentoExtra,
@@ -228,6 +230,7 @@ export default function PreCadastroAsaasScreen() {
   const conviteExcluivel = (status: string | null | undefined) => status !== 'pago';
 
   const [modalAberto, setModalAberto] = useState(false);
+  const [conviteEmEdicao, setConviteEmEdicao] = useState<AdminPreCadastroRow | null>(null);
   const [busca, setBusca] = useState('');
   const [linkGerado, setLinkGerado] = useState<string | null>(null);
 
@@ -300,10 +303,52 @@ export default function PreCadastroAsaasScreen() {
     ultimoCepBuscado.current = '';
   }, []);
 
-  useEffect(() => {
-    if (!modalAberto) return;
+  function reaisParaCampo(valor: number | null | undefined): string {
+    if (valor == null || !Number.isFinite(Number(valor)) || Number(valor) <= 0) return '';
+    return mascaraReaisBR(String(Math.round(Number(valor) * 100)));
+  }
+
+  function preencherForm(item: AdminPreCadastroRow) {
+    const modulo = item.modulo_cobranca;
+    setNomeDono(item.nome_dono ?? '');
+    setCpf(item.cpf ? maskCpf(item.cpf) : '');
+    setTelefone(item.telefone ? maskPhone(item.telefone) : '');
+    setEmail(item.email ?? '');
+    setCnpj(item.cnpj ? maskCnpj(item.cnpj) : '');
+    setRazaoSocial(item.razao_social ?? '');
+    setNomeFantasia(item.nome_fantasia ?? '');
+    setCepEmpresa(item.cep_empresa ? maskCep(item.cep_empresa) : '');
+    setRuaEmpresa(item.rua_empresa ?? '');
+    setNumeroEmpresa(item.numero_empresa ?? '');
+    setBairroEmpresa(item.bairro_empresa ?? '');
+    setCidadeEmpresa(item.cidade_empresa ?? '');
+    setEstadoEmpresa((item.estado_empresa ?? '').slice(0, 2));
+    setModuloAvulso(modulo === 'confec' || modulo === 'pdv' || modulo === 'ambos' ? modulo : null);
+    setUsuariosContratados(Math.max(1, Number(item.usuarios_contratados) || 1));
+    setEmpresasAdicionais(Number(item.empresas_adicionais) || 0);
+    setEcommerceLojas(Number(item.ecommerce_lojas) || 0);
+    setConciliacaoContas(Number(item.conciliacao_contas) || 0);
+    setTefMaquininhas(Number(item.tef_maquininhas) || 0);
+    setSomenteAnual(item.somente_anual === true);
+    setOverrideMensal(reaisParaCampo(item.valor_mensal_override));
+    setOverrideAnual(reaisParaCampo(item.valor_anual_override));
+    setLinkGerado(null);
+    ultimoCnpjBuscado.current = soDigitos(item.cnpj ?? '');
+    ultimoCepBuscado.current = soDigitos(item.cep_empresa ?? '');
+  }
+
+  function abrirNovo() {
+    setConviteEmEdicao(null);
     limparForm();
-  }, [modalAberto, limparForm]);
+    setModalAberto(true);
+  }
+
+  function abrirEdicao(item: AdminPreCadastroRow) {
+    if (!convitePodeEditar(item.status)) return;
+    setConviteEmEdicao(item);
+    preencherForm(item);
+    setModalAberto(true);
+  }
 
   const preencherPorCep = useCallback(
     async (cepValue: string, opts?: { forcar?: boolean; soSeFaltarRua?: boolean }) => {
@@ -516,7 +561,7 @@ export default function PreCadastroAsaasScreen() {
         throw new Error('Valor mensal abaixo do mínimo ASAAS (R$ 5,00). Ajuste o pacote ou o override.');
       }
 
-      const row = await inserirPreCadastro({
+      const payload = {
         modelo_cobranca: 'avulso',
         modulo_cobranca: moduloAvulso,
         usuarios_contratados: Math.max(1, clampQty(usuariosContratados)),
@@ -553,13 +598,16 @@ export default function PreCadastroAsaasScreen() {
         cidade_empresa: cidadeEmpresa.trim() || null,
         estado_empresa: estadoEmpresa.trim().toUpperCase() || null,
         criado_por_admin: adminProfile?.email ?? null,
-        status: 'link_gerado',
-      });
+        status: 'link_gerado' as const,
+      };
+      const row = conviteEmEdicao
+        ? await atualizarPreCadastro(conviteEmEdicao.id, payload)
+        : await inserirPreCadastro(payload);
 
       await registrarAuditoria(
         { id: adminProfile?.id, email: adminProfile?.email },
         {
-          acao: 'PRE_CADASTRO_ASAAS_CRIAR',
+          acao: conviteEmEdicao ? 'PRE_CADASTRO_ASAAS_EDITAR' : 'PRE_CADASTRO_ASAAS_CRIAR',
           entidade: 'admin_pre_cadastros',
           entidade_id: row.id,
           valores_anteriores: {},
@@ -582,7 +630,12 @@ export default function PreCadastroAsaasScreen() {
       const link = linkConvitePreCadastro(row.token);
       setLinkGerado(link);
       qc.invalidateQueries({ queryKey: ['admin_pre_cadastros'] });
-      Alert.alert('Pré-cadastro salvo', 'Link gerado. Copie e envie ao cliente.');
+      Alert.alert(
+        conviteEmEdicao ? 'Convite atualizado' : 'Pré-cadastro salvo',
+        conviteEmEdicao
+          ? 'Alterações salvas. O link enviado ao cliente continua o mesmo.'
+          : 'Link gerado. Copie e envie ao cliente.',
+      );
     },
     onError: (err: Error) => {
       Alert.alert('Erro', err.message || 'Não foi possível salvar o pré-cadastro.');
@@ -814,6 +867,14 @@ export default function PreCadastroAsaasScreen() {
               <Text style={[styles.actionBtnText, { color: theme.textMuted }]}>Abrir</Text>
             </Pressable>
           ) : null}
+          {canManageBilling && convitePodeEditar(item.status) && isModeloAvulso(item) ? (
+            <Pressable
+              onPress={() => abrirEdicao(item)}
+              style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.85 : 1 }]}>
+              <FontAwesome name="pencil" size={13} color={theme.cadastroAction} />
+              <Text style={styles.actionBtnText}>Editar</Text>
+            </Pressable>
+          ) : null}
           {canManageBilling ? (
             <Pressable
               onPress={() => abrirPagamento(item)}
@@ -896,7 +957,7 @@ export default function PreCadastroAsaasScreen() {
               </View>
               {canManageBilling ? (
                 <Pressable
-                  onPress={() => setModalAberto(true)}
+                  onPress={abrirNovo}
                   style={({ pressed }) => [styles.novoBtn, { opacity: pressed ? 0.9 : 1 }]}>
                   <FontAwesome name="plus" size={14} color={theme.cadastroActionText} />
                   <Text style={styles.novoBtnText}>Novo</Text>
@@ -967,9 +1028,13 @@ export default function PreCadastroAsaasScreen() {
           <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={styles.modalHeader}>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>Novo pré-cadastro</Text>
+                <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 18 }}>
+                  {conviteEmEdicao ? 'Editar convite' : 'Novo pré-cadastro'}
+                </Text>
                 <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-                  Preencha o que já tiver. O cliente completa o resto no link.
+                  {conviteEmEdicao
+                    ? 'O cliente ainda não abriu o link. O endereço enviado continua o mesmo.'
+                    : 'Preencha o que já tiver. O cliente completa o resto no link.'}
                 </Text>
               </View>
               <Pressable
@@ -1235,7 +1300,13 @@ export default function PreCadastroAsaasScreen() {
                     <Text style={{ color: theme.textMuted, fontWeight: '700' }}>Cancelar</Text>
                   </Pressable>
                   <PrimaryButton
-                    label={salvarMutation.isPending ? 'Salvando…' : 'Salvar e gerar link'}
+                    label={
+                      salvarMutation.isPending
+                        ? 'Salvando…'
+                        : conviteEmEdicao
+                          ? 'Salvar alterações'
+                          : 'Salvar e gerar link'
+                    }
                     loading={salvarMutation.isPending}
                     onPress={() => salvarMutation.mutate()}
                     disabled={!moduloAvulso}

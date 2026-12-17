@@ -210,6 +210,50 @@ export async function inserirPreCadastro(input: InserirPreCadastroInput): Promis
   return data as AdminPreCadastroRow;
 }
 
+/** Atualiza o convite sem trocar o token. Só enquanto o cliente não abriu o link e não pagou. */
+export async function atualizarPreCadastro(id: string, input: InserirPreCadastroInput): Promise<AdminPreCadastroRow> {
+  const conviteId = `${id ?? ''}`.trim();
+  if (!conviteId) throw new Error('Convite inválido.');
+
+  const { data: atual, error: buscaErro } = await supabase
+    .from('admin_pre_cadastros')
+    .select('id,status')
+    .eq('id', conviteId)
+    .maybeSingle();
+  if (buscaErro) throw new Error(buscaErro.message);
+  if (!atual) throw new Error('Convite não encontrado.');
+  const status = `${(atual as { status?: string | null }).status ?? ''}`.trim();
+  if (!convitePodeEditar(status)) {
+    throw new Error('Este convite não pode ser editado. O cliente já abriu o link ou o pagamento foi feito.');
+  }
+
+  const row = montarLinha(input);
+  delete row.token;
+  delete row.status;
+  delete row.criado_por_admin;
+
+  const { data, error } = await supabase
+    .from('admin_pre_cadastros')
+    .update({ ...row, atualizado_em: new Date().toISOString() } as never)
+    .eq('id', conviteId)
+    .in('status', ['rascunho', 'link_gerado'])
+    .select('*')
+    .maybeSingle();
+  if (error) {
+    if (/somente_anual/i.test(error.message)) {
+      throw new Error('Rode supabase/sql/migration_pre_cadastro_somente_anual.sql no Supabase antes de desativar a opção mensal.');
+    }
+    if (/tef_maquininhas/i.test(error.message)) {
+      throw new Error('Rode supabase/sql/migration_pre_cadastro_tef.sql no Supabase antes de gravar maquininhas TEF.');
+    }
+    throw new Error(error.message);
+  }
+  if (!data) {
+    throw new Error('Este convite não pode ser editado. O cliente já abriu o link ou o pagamento foi feito.');
+  }
+  return data as AdminPreCadastroRow;
+}
+
 const STATUS_CONVITE_EXCLUIVEL = new Set([
   'rascunho',
   'link_gerado',
@@ -218,6 +262,13 @@ const STATUS_CONVITE_EXCLUIVEL = new Set([
   'cancelado',
   'expirado',
 ]);
+
+/** O cliente ainda não abriu o link e o convite não foi pago. */
+const STATUS_CONVITE_EDITAVEL = new Set(['rascunho', 'link_gerado']);
+
+export function convitePodeEditar(status: string | null | undefined): boolean {
+  return STATUS_CONVITE_EDITAVEL.has(`${status ?? ''}`.trim());
+}
 
 /** Grava a cobrança única de implantação ou de reuniões avulsas. Não altera o mensal. */
 export async function definirCobrancaReuniaoPreCadastro(params: {
