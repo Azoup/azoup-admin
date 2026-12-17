@@ -51,10 +51,12 @@ export default function DashboardScreen() {
 
           {data.desconto_centavos > 0 || data.mrr_fonte === 'stripe' ? (
             <ScreenCard style={{ gap: 4 }}>
-              <Text style={{ color: theme.headerText, fontWeight: '800' }}>MRR com cupons (Stripe)</Text>
+              <Text style={{ color: theme.headerText, fontWeight: '800' }}>MRR com e sem desconto</Text>
               <View style={{ gap: 2 }}>
                 <Text style={{ color: theme.textMuted }}>
-                  Bruto: {formatBRLFromCentavos(data.mrr_bruto_centavos)}
+                  Com desconto: {formatBRLFromCentavos(data.mrr_centavos)}
+                  {' · '}
+                  Sem desconto: {formatBRLFromCentavos(data.mrr_bruto_centavos)}
                   {data.desconto_centavos > 0
                     ? ` · Descontos: ${formatBRLFromCentavos(data.desconto_centavos)}`
                     : ''}
@@ -65,7 +67,7 @@ export default function DashboardScreen() {
                     {data.assinaturas_com_desconto === 1 ? '' : 's'} com cupom ativo
                   </Text>
                 ) : (
-                  <Text style={{ color: theme.textMuted, fontSize: 13 }}>Nenhum cupom ativo no próximo ciclo</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 13 }}>Nenhum desconto no ciclo atual</Text>
                 )}
               </View>
             </ScreenCard>

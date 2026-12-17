@@ -140,6 +140,98 @@ function isStatusAssinaturaAtivaLocal(status: string | null | undefined): boolea
   return s.includes('ativo') || s.includes('ativa') || s === 'active' || s.includes('active');
 }
 
+type CupomMrr = {
+  cliente_id: string;
+  discount_type: string | null;
+  discount_value: number | string | null;
+  duration: string | null;
+  duration_in_months: number | null;
+  ciclos_aplicados: number | null;
+  cupom_anual: boolean | null;
+  ativo: boolean | null;
+  criado_em: string | null;
+};
+
+type AssinaturaMrr = {
+  id: number | string;
+  cliente_id: string;
+  status: string | null;
+  stripe_subscription_id: string | null;
+  asaas_subscription_id: string | null;
+  valor_mensal_atual: number | null;
+};
+
+function cupomAindaVale(cupom: CupomMrr | null | undefined): boolean {
+  if (!cupom || cupom.ativo === false) return false;
+  const duration = `${cupom.duration ?? ''}`.trim().toLowerCase();
+  const ciclos = Math.max(0, Math.floor(Number(cupom.ciclos_aplicados) || 0));
+  if (duration === 'forever') return true;
+  if (duration === 'once') return ciclos < 1;
+  if (duration === 'repeating') {
+    const meses = Math.max(1, Math.floor(Number(cupom.duration_in_months) || 1));
+    return ciclos < meses;
+  }
+  return false;
+}
+
+/** Cupom em cima do valor cheio. Usado quando a Stripe devolve o preço de tabela. */
+function descontoSobreBrutoCentavos(brutoCentavos: number, cupom: CupomMrr | undefined): number {
+  const bruto = Math.max(0, Math.round(brutoCentavos));
+  if (!cupomAindaVale(cupom) || bruto <= 0 || !cupom) return 0;
+  const type = `${cupom.discount_type ?? ''}`.trim().toLowerCase();
+  const value = Number(cupom.discount_value) || 0;
+  if (value <= 0) return 0;
+  if (type === 'percent') {
+    const pct = Math.min(100, Math.max(0, value));
+    return Math.min(bruto, Math.round((bruto * pct) / 100));
+  }
+  if (type === 'amount') {
+    const reais = cupom.cupom_anual === true ? value / 12 : value;
+    return Math.min(bruto, Math.max(0, Math.round(reais * 100)));
+  }
+  return 0;
+}
+
+/** O valor do Asaas já é o que o cliente paga. O cupom só reconstitui o cheio. */
+function descontoJaInclusoCentavos(liquidoCentavos: number, cupom: CupomMrr | undefined): number {
+  const liquido = Math.max(0, Math.round(liquidoCentavos));
+  if (!cupomAindaVale(cupom) || liquido <= 0 || !cupom) return 0;
+  const type = `${cupom.discount_type ?? ''}`.trim().toLowerCase();
+  const value = Number(cupom.discount_value) || 0;
+  if (value <= 0) return 0;
+  if (type === 'percent') {
+    const pct = Math.min(100, Math.max(0, value));
+    if (pct <= 0 || pct >= 100) return 0;
+    const bruto = Math.round(liquido / (1 - pct / 100));
+    return Math.max(0, bruto - liquido);
+  }
+  if (type === 'amount') {
+    const reais = cupom.cupom_anual === true ? value / 12 : value;
+    return Math.max(0, Math.round(reais * 100));
+  }
+  return 0;
+}
+
+function fonteCobranca(assinatura: AssinaturaMrr, provedor: string): 'asaas' | 'stripe' | 'local' {
+  const asaasId = `${assinatura.asaas_subscription_id ?? ''}`.trim();
+  const stripeId = `${assinatura.stripe_subscription_id ?? ''}`.trim();
+  if (provedor === 'asaas' || asaasId) return asaasId ? 'asaas' : 'local';
+  if (stripeId) return 'stripe';
+  return 'local';
+}
+
+function escolherAssinaturaAtiva(rows: AssinaturaMrr[], provedor: string): AssinaturaMrr | null {
+  const ativas = rows.filter((row) => isStatusAssinaturaAtivaLocal(row.status));
+  if (!ativas.length) return null;
+  const peso = (row: AssinaturaMrr) => {
+    const fonte = fonteCobranca(row, provedor);
+    if (fonte === 'asaas') return 3;
+    if (fonte === 'stripe') return 2;
+    return 1;
+  };
+  return [...ativas].sort((a, b) => peso(b) - peso(a))[0];
+}
+
 type MrrAssinaturaValor = {
   liquido_centavos: number;
   bruto_centavos: number;
@@ -1824,41 +1916,75 @@ serve(async (req) => {
     }
 
     if (body.op === 'compute_mrr') {
-      const { data: assinaturas, error: assErr } = await supabaseAdmin
-        .from('assinaturas_clientes')
-        .select('id,cliente_id,status,stripe_subscription_id,valor_mensal_atual')
-        .not('stripe_subscription_id', 'is', null)
-        .limit(5000);
+      const [assinaturasRes, clientesRes, cuponsRes] = await Promise.all([
+        supabaseAdmin
+          .from('assinaturas_clientes')
+          .select('id,cliente_id,status,stripe_subscription_id,asaas_subscription_id,valor_mensal_atual')
+          .limit(5000),
+        supabaseAdmin.from('clientes_azoup').select('id,provedor_pagamento').limit(5000),
+        supabaseAdmin
+          .from('assinatura_cupons')
+          .select(
+            'cliente_id,discount_type,discount_value,duration,duration_in_months,ciclos_aplicados,cupom_anual,ativo,criado_em',
+          )
+          .eq('ativo', true)
+          .limit(5000),
+      ]);
 
-      if (assErr) throw assErr;
+      if (assinaturasRes.error) throw assinaturasRes.error;
+      if (clientesRes.error) throw clientesRes.error;
 
-      const ativas = (assinaturas ?? []).filter((a) => {
-        const sid = `${a.stripe_subscription_id ?? ''}`.trim();
-        return sid.length > 0 && isStatusAssinaturaAtivaLocal(a.status as string | null);
-      });
-
-      // Uma assinatura por cliente (prioriza a primeira ativa encontrada)
-      const porCliente = new Map<string, (typeof ativas)[number]>();
-      for (const a of ativas) {
-        const cid = `${a.cliente_id}`;
-        if (!porCliente.has(cid)) porCliente.set(cid, a);
+      const provedorPorCliente = new Map<string, string>();
+      for (const cliente of clientesRes.data ?? []) {
+        provedorPorCliente.set(`${cliente.id}`, `${cliente.provedor_pagamento ?? ''}`.trim().toLowerCase());
       }
-      const unicas = [...porCliente.values()];
+
+      const cupomPorCliente = new Map<string, CupomMrr>();
+      for (const cupom of (cuponsRes.error ? [] : cuponsRes.data ?? []) as CupomMrr[]) {
+        if (!cupomAindaVale(cupom)) continue;
+        const atual = cupomPorCliente.get(cupom.cliente_id);
+        if (!atual || `${cupom.criado_em ?? ''}`.localeCompare(`${atual.criado_em ?? ''}`) > 0) {
+          cupomPorCliente.set(cupom.cliente_id, cupom);
+        }
+      }
+
+      const porCliente = new Map<string, AssinaturaMrr[]>();
+      for (const row of (assinaturasRes.data ?? []) as AssinaturaMrr[]) {
+        const clienteId = `${row.cliente_id ?? ''}`.trim();
+        if (!clienteId) continue;
+        const lista = porCliente.get(clienteId) ?? [];
+        lista.push(row);
+        porCliente.set(clienteId, lista);
+      }
+
+      const escolhidas: AssinaturaMrr[] = [];
+      for (const [clienteId, rows] of porCliente) {
+        const escolhida = escolherAssinaturaAtiva(rows, provedorPorCliente.get(clienteId) ?? '');
+        if (escolhida) escolhidas.push(escolhida);
+      }
 
       type ItemResult = {
         id: number | string;
         ok: boolean;
+        contar: boolean;
         liquido_centavos: number;
         bruto_centavos: number;
         desconto_centavos: number;
         erro?: string;
       };
 
-      const resultados = await mapInBatches(unicas, 8, async (a): Promise<ItemResult> => {
-        const subId = `${a.stripe_subscription_id}`.trim();
-        try {
-          const valores = await mrrDeAssinaturaStripe(stripe, subId);
-          const valorReais = centavosParaReais(valores.liquido_centavos);
+      const resultados = await mapInBatches(escolhidas, 6, async (a): Promise<ItemResult> => {
+        const clienteId = `${a.cliente_id}`;
+        const provedor = provedorPorCliente.get(clienteId) ?? '';
+        const fonte = fonteCobranca(a, provedor);
+        const cupom = cupomPorCliente.get(clienteId);
+        const localCentavos =
+          a.valor_mensal_atual != null ? Math.round(Number(a.valor_mensal_atual) * 100) : 0;
+
+        const gravarLiquido = async (liquidoCentavos: number) => {
+          const valorReais = centavosParaReais(liquidoCentavos);
+          const atual = a.valor_mensal_atual == null ? null : Number(a.valor_mensal_atual);
+          if (atual != null && Math.abs(atual - valorReais) < 0.01) return;
           await supabaseAdmin
             .from('assinaturas_clientes')
             .update({
@@ -1866,25 +1992,97 @@ serve(async (req) => {
               atualizado_em: new Date().toISOString(),
             } as never)
             .eq('id', a.id);
+        };
 
+        try {
+          if (fonte === 'asaas') {
+            const asaasId = `${a.asaas_subscription_id ?? ''}`.trim();
+            const remoto = (await asaasRequest('GET', `/subscriptions/${encodeURIComponent(asaasId)}`)) as {
+              value?: number | string;
+              status?: string;
+            };
+            const statusAsaas = `${remoto.status ?? ''}`.trim().toUpperCase();
+            if (statusAsaas && statusAsaas !== 'ACTIVE') {
+              return {
+                id: a.id,
+                ok: true,
+                contar: false,
+                liquido_centavos: 0,
+                bruto_centavos: 0,
+                desconto_centavos: 0,
+              };
+            }
+            const liquido = Math.max(0, Math.round(Number(remoto.value) * 100));
+            const desconto = descontoJaInclusoCentavos(liquido, cupom);
+            await gravarLiquido(liquido);
+            return {
+              id: a.id,
+              ok: true,
+              contar: true,
+              liquido_centavos: liquido,
+              bruto_centavos: liquido + desconto,
+              desconto_centavos: desconto,
+            };
+          }
+
+          if (fonte === 'stripe') {
+            const subId = `${a.stripe_subscription_id ?? ''}`.trim();
+            const subscription = await carregarAssinaturaStripeMrr(stripe, subId);
+            if (
+              subscription.status === 'canceled' ||
+              subscription.status === 'incomplete' ||
+              subscription.status === 'incomplete_expired'
+            ) {
+              return {
+                id: a.id,
+                ok: true,
+                contar: false,
+                liquido_centavos: 0,
+                bruto_centavos: 0,
+                desconto_centavos: 0,
+              };
+            }
+            let valores = await mrrDeAssinaturaStripe(stripe, subId, subscription);
+            if (valores.desconto_centavos <= 0) {
+              const descontoCupom = descontoSobreBrutoCentavos(valores.bruto_centavos, cupom);
+              if (descontoCupom > 0) {
+                valores = {
+                  bruto_centavos: valores.bruto_centavos,
+                  desconto_centavos: descontoCupom,
+                  liquido_centavos: Math.max(0, valores.bruto_centavos - descontoCupom),
+                };
+              }
+            }
+            await gravarLiquido(valores.liquido_centavos);
+            return {
+              id: a.id,
+              ok: true,
+              contar: true,
+              liquido_centavos: valores.liquido_centavos,
+              bruto_centavos: valores.bruto_centavos,
+              desconto_centavos: valores.desconto_centavos,
+            };
+          }
+
+          const desconto = descontoJaInclusoCentavos(localCentavos, cupom);
           return {
-            id: a.id as number | string,
+            id: a.id,
             ok: true,
-            liquido_centavos: valores.liquido_centavos,
-            bruto_centavos: valores.bruto_centavos,
-            desconto_centavos: valores.desconto_centavos,
+            contar: localCentavos > 0,
+            liquido_centavos: localCentavos,
+            bruto_centavos: localCentavos + desconto,
+            desconto_centavos: desconto,
           };
         } catch (e) {
-          const msg = e instanceof Error ? e.message : 'Falha ao consultar Stripe';
-          // Fallback: valor já gravado no banco
-          const fallbackCentavos =
-            a.valor_mensal_atual != null ? Math.round(Number(a.valor_mensal_atual) * 100) : 0;
+          const msg = e instanceof Error ? e.message : 'Falha ao consultar a cobrança';
+          const desconto = fonte === 'stripe' ? 0 : descontoJaInclusoCentavos(localCentavos, cupom);
           return {
-            id: a.id as number | string,
+            id: a.id,
             ok: false,
-            liquido_centavos: fallbackCentavos,
-            bruto_centavos: fallbackCentavos,
-            desconto_centavos: 0,
+            contar: localCentavos > 0,
+            liquido_centavos: localCentavos,
+            bruto_centavos: localCentavos + desconto,
+            desconto_centavos: desconto,
             erro: msg,
           };
         }
@@ -1900,6 +2098,7 @@ serve(async (req) => {
       for (const r of resultados) {
         assinaturas_consultadas += 1;
         if (!r.ok) assinaturas_com_erro += 1;
+        if (!r.contar) continue;
         mrr_centavos += r.liquido_centavos;
         mrr_bruto_centavos += r.bruto_centavos;
         desconto_centavos += r.desconto_centavos;
