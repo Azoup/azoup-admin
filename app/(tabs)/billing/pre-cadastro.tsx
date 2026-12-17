@@ -233,6 +233,7 @@ export default function PreCadastroAsaasScreen() {
   const [conviteEmEdicao, setConviteEmEdicao] = useState<AdminPreCadastroRow | null>(null);
   const [busca, setBusca] = useState('');
   const [linkGerado, setLinkGerado] = useState<string | null>(null);
+  const [erroSalvar, setErroSalvar] = useState<string | null>(null);
 
   const [nomeDono, setNomeDono] = useState('');
   const [cpf, setCpf] = useState('');
@@ -299,6 +300,7 @@ export default function PreCadastroAsaasScreen() {
     setOverrideMensal('');
     setOverrideAnual('');
     setLinkGerado(null);
+    setErroSalvar(null);
     ultimoCnpjBuscado.current = '';
     ultimoCepBuscado.current = '';
   }, []);
@@ -333,6 +335,7 @@ export default function PreCadastroAsaasScreen() {
     setOverrideMensal(reaisParaCampo(item.valor_mensal_override));
     setOverrideAnual(reaisParaCampo(item.valor_anual_override));
     setLinkGerado(null);
+    setErroSalvar(null);
     ultimoCnpjBuscado.current = soDigitos(item.cnpj ?? '');
     ultimoCepBuscado.current = soDigitos(item.cep_empresa ?? '');
   }
@@ -542,6 +545,7 @@ export default function PreCadastroAsaasScreen() {
 
   const salvarMutation = useMutation({
     mutationFn: async () => {
+      setErroSalvar(null);
       if (!canManageBilling) throw new Error('Sem permissão para gerar pré-cadastro.');
       if (!quote) throw new Error('Selecione o módulo e as quantidades.');
       if (!moduloAvulso) throw new Error('Selecione o módulo (Confec, PDV ou ambos).');
@@ -628,6 +632,7 @@ export default function PreCadastroAsaasScreen() {
     },
     onSuccess: (row) => {
       const link = linkConvitePreCadastro(row.token);
+      setErroSalvar(null);
       setLinkGerado(link);
       qc.invalidateQueries({ queryKey: ['admin_pre_cadastros'] });
       Alert.alert(
@@ -638,7 +643,9 @@ export default function PreCadastroAsaasScreen() {
       );
     },
     onError: (err: Error) => {
-      Alert.alert('Erro', err.message || 'Não foi possível salvar o pré-cadastro.');
+      const mensagem = err.message || 'Não foi possível salvar o pré-cadastro.';
+      setErroSalvar(mensagem);
+      Alert.alert('Erro', mensagem);
     },
   });
 
@@ -1291,6 +1298,9 @@ export default function PreCadastroAsaasScreen() {
               ) : null}
             </ScrollView>
 
+            {erroSalvar && !linkGerado ? (
+              <Text style={{ color: theme.error, fontWeight: '700' }}>{erroSalvar}</Text>
+            ) : null}
             <View style={styles.modalFooter}>
               {!linkGerado ? (
                 <>

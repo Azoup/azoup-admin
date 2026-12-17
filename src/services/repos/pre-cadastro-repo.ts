@@ -231,6 +231,12 @@ export async function atualizarPreCadastro(id: string, input: InserirPreCadastro
   delete row.token;
   delete row.status;
   delete row.criado_por_admin;
+  // O formulário não edita estes campos.
+  delete row.ie;
+  delete row.regime_tributario;
+  delete row.apuracao_pis_cofins;
+  // plano_id é obrigatório no banco. O convite avulso chega com null; manter o plano já gravado.
+  if (row.plano_id == null) delete row.plano_id;
 
   const { data, error } = await supabase
     .from('admin_pre_cadastros')
