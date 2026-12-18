@@ -23,7 +23,6 @@ import { FormSelect } from '@/components/ui/FormSelect';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Text } from '@/components/Themed';
-import { HORAS_CONSULTORIA_MES } from '@/src/constants/implantacao-reunioes';
 import { useAdminAuth } from '@/src/contexts/AdminAuthContext';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { registrarAuditoria } from '@/src/services/audit';
@@ -32,9 +31,9 @@ import { buscarDadosCnpj } from '@/src/services/cnpj-service';
 import { listarPlanos, obterBillingSettings } from '@/src/services/repos/billing-repo';
 import {
   criarLinkPagamentoExtra,
-  montarCobrancaReuniaoConvite,
   precosImplantacaoDeSettings,
-  type TipoCobrancaReuniaoConvite,
+  rotuloLinkPagamentoServicos,
+  type ServicoLinkPagamento,
 } from '@/src/services/repos/implantacao-reunioes-repo';
 import {
   atualizarPreCadastro,
@@ -202,14 +201,7 @@ function QtyStepper({
 }
 
 function rotuloLinkPagamento(link: LinkPagamentoExtra): string {
-  const valor = formatBRLFromReais(Number(link.valor) || 0);
-  if (link.tipo === 'implantacao') return `Implantação · ${valor}`;
-  if (link.tipo === 'consultoria') {
-    const horas = Math.max(0, Math.floor(Number(link.consultoria_horas_mes) || HORAS_CONSULTORIA_MES));
-    return `Consultoria · ${valor} · ${horas}h/mês`;
-  }
-  const quantidade = Math.max(1, Math.floor(Number(link.quantidade) || 1));
-  return `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} · ${valor}`;
+  return rotuloLinkPagamentoServicos(link);
 }
 
 function SectionLabel({ children }: { children: string }) {
@@ -261,8 +253,9 @@ export default function PreCadastroAsaasScreen() {
   const [tefMaquininhas, setTefMaquininhas] = useState(0);
   const [somenteAnual, setSomenteAnual] = useState(false);
   const [pagamentoAlvo, setPagamentoAlvo] = useState<AdminPreCadastroRow | null>(null);
-  const [tipoPagamento, setTipoPagamento] = useState<TipoCobrancaReuniaoConvite>('implantacao');
+  const [servicosPagamento, setServicosPagamento] = useState<ServicoLinkPagamento[]>(['implantacao']);
   const [qtdAvulsaPagamento, setQtdAvulsaPagamento] = useState(1);
+  const [valorExtraPagamento, setValorExtraPagamento] = useState('');
   const [linkPagamentoGerado, setLinkPagamentoGerado] = useState<string | null>(null);
   const [avisoPagamento, setAvisoPagamento] = useState<string | null>(null);
   const [avisoPagamentoErro, setAvisoPagamentoErro] = useState(false);
@@ -681,17 +674,16 @@ export default function PreCadastroAsaasScreen() {
     mutationFn: async () => {
       if (!pagamentoAlvo) throw new Error('Convite inválido.');
       if (!canManageBilling) throw new Error('Sem permissão para gerar link de pagamento.');
-      const cobranca = montarCobrancaReuniaoConvite({
-        tipo: tipoPagamento,
-        quantidadeAvulsa: qtdAvulsaPagamento,
-        precoImplantacao: precosReuniao.precoImplantacao,
-        reunioesPorImplantacao: precosReuniao.reunioesPorImplantacao,
-        precoAvulsa: precosReuniao.precoAvulsa,
-      });
+      const extra = servicosPagamento.includes('extra') ? parseReaisBR(valorExtraPagamento) : null;
+      if (!servicosPagamento.length) throw new Error('Selecione ao menos um serviço.');
+      if (servicosPagamento.includes('extra') && extra == null) {
+        throw new Error('Informe o valor extra. Use formato 1.234,56.');
+      }
       const link = await criarLinkPagamentoExtra({
         preCadastroId: pagamentoAlvo.id,
-        tipo: tipoPagamento,
-        quantidade: cobranca.reunioes_contratadas || 1,
+        servicos: servicosPagamento,
+        quantidade: qtdAvulsaPagamento,
+        valorExtra: extra,
         adminEmail: adminProfile?.email ?? null,
       });
       await registrarAuditoria(
@@ -733,8 +725,9 @@ export default function PreCadastroAsaasScreen() {
   });
 
   function abrirPagamento(item: AdminPreCadastroRow) {
-    setTipoPagamento('implantacao');
+    setServicosPagamento(['implantacao']);
     setQtdAvulsaPagamento(1);
+    setValorExtraPagamento('');
     setLinkPagamentoGerado(null);
     setAvisoPagamento(null);
     setAvisoPagamentoErro(false);
@@ -1376,13 +1369,15 @@ export default function PreCadastroAsaasScreen() {
                 </Text>
               ) : null}
               <Text style={{ color: theme.textMuted, fontSize: 13, lineHeight: 18 }}>
-                Este link não entra no convite da assinatura. Implantação, reunião avulsa e consultoria são pagamentos separados. Cada geração cria um link novo.
+                Este link não entra no convite da assinatura. Marque um ou mais serviços. O valor extra entra na soma. Cada geração cria um link novo.
               </Text>
               <EscolhaPagamentoExtra
-                tipo={tipoPagamento}
-                onTipo={setTipoPagamento}
+                servicos={servicosPagamento}
+                onServicos={setServicosPagamento}
                 quantidade={qtdAvulsaPagamento}
                 onQuantidade={setQtdAvulsaPagamento}
+                valorExtra={valorExtraPagamento}
+                onValorExtra={setValorExtraPagamento}
                 precoImplantacao={precosReuniao.precoImplantacao}
                 reunioesPacote={precosReuniao.reunioesPorImplantacao}
                 precoAvulsa={precosReuniao.precoAvulsa}

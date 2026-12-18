@@ -7,6 +7,7 @@ import {
   type MotivoCreditoReuniao,
 } from '@/src/constants/implantacao-reunioes';
 import { supabase } from '@/src/lib/supabase';
+import { formatBRLFromReais } from '@/src/utils/format';
 import type { ClienteAzoupRow } from '@/src/types/azoup';
 import {
   baixarCreditoReuniaoViaFunction,
@@ -98,27 +99,80 @@ export async function criarCobrancaReuniaoAvulsa(params: {
   });
 }
 
+export type ServicoLinkPagamento = 'implantacao' | 'avulsa' | 'consultoria' | 'extra';
+
+export type ItemLinkPagamento = {
+  tipo: ServicoLinkPagamento | string;
+  quantidade?: number | null;
+  valor?: number | null;
+  horas?: number | null;
+};
+
 export async function criarLinkPagamentoExtra(params: {
   preCadastroId: string;
-  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  servicos: ServicoLinkPagamento[];
   quantidade?: number;
+  valorExtra?: number | null;
   adminEmail?: string | null;
 }) {
   return criarLinkPagamentoExtraViaFunction({
     pre_cadastro_id: params.preCadastroId,
-    tipo: params.tipo,
+    servicos: params.servicos,
     quantidade: params.quantidade,
+    valor_extra: params.valorExtra ?? null,
     updated_by_admin: params.adminEmail ?? null,
   });
+}
+
+function itensDoLink(link: { tipo?: string | null; itens?: ItemLinkPagamento[] | null }): ItemLinkPagamento[] {
+  return Array.isArray(link.itens) ? link.itens : [];
+}
+
+export function linkIncluiServico(
+  link: { tipo?: string | null; itens?: ItemLinkPagamento[] | null },
+  tipo: string,
+): boolean {
+  if (`${link.tipo ?? ''}` === tipo) return true;
+  return itensDoLink(link).some((item) => `${item.tipo ?? ''}` === tipo);
+}
+
+export function rotuloLinkPagamentoServicos(link: {
+  tipo?: string | null;
+  quantidade?: number | null;
+  valor?: number | null;
+  consultoria_horas_mes?: number | null;
+  itens?: ItemLinkPagamento[] | null;
+}): string {
+  const valor = formatBRLFromReais(Number(link.valor) || 0);
+  const itens = itensDoLink(link);
+  if ((link.tipo === 'combo' || itens.length > 1) && itens.length) {
+    const partes = itens.map((item) => {
+      if (item.tipo === 'implantacao') return 'Implantação';
+      if (item.tipo === 'consultoria') return 'Consultoria';
+      if (item.tipo === 'extra') return `Valor extra ${formatBRLFromReais(Number(item.valor) || 0)}`;
+      const quantidade = Math.max(1, Math.floor(Number(item.quantidade) || 1));
+      return `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'}`;
+    });
+    return `${partes.join(' + ')} · ${valor}`;
+  }
+  if (link.tipo === 'implantacao') return `Implantação · ${valor}`;
+  if (link.tipo === 'consultoria') {
+    const horas = Math.max(0, Math.floor(Number(link.consultoria_horas_mes) || HORAS_CONSULTORIA_MES));
+    return `Consultoria · ${valor} · ${horas}h/mês`;
+  }
+  if (link.tipo === 'extra') return `Valor extra · ${valor}`;
+  const quantidade = Math.max(1, Math.floor(Number(link.quantidade) || 1));
+  return `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} · ${valor}`;
 }
 
 export type LinkPagamentoCliente = {
   id: string;
   cliente_id: string;
-  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  tipo: 'implantacao' | 'avulsa' | 'consultoria' | 'extra' | 'combo' | string;
   quantidade: number;
   valor: number;
   consultoria_horas_mes?: number | null;
+  itens?: ItemLinkPagamento[] | null;
   asaas_payment_id?: string | null;
   invoice_url?: string | null;
   bank_slip_url?: string | null;
@@ -135,12 +189,12 @@ export function linkPagamentoClienteConfirmado(link: Pick<LinkPagamentoCliente, 
 
 function ultimaDataAdicional(
   tipo: string,
-  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>,
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em' | 'itens'>>,
   creditos: Array<{ motivo: string; created_at?: string | null }>,
 ): string {
   const datas = [
     ...links
-      .filter((link) => link.tipo === tipo && `${link.confirmado_em ?? ''}`.trim())
+      .filter((link) => linkIncluiServico(link, tipo) && `${link.confirmado_em ?? ''}`.trim())
       .map((link) => `${link.confirmado_em}`.trim()),
     ...creditos
       .filter((item) => item.motivo === tipo && `${item.created_at ?? ''}`.trim())
@@ -151,15 +205,15 @@ function ultimaDataAdicional(
 
 function adicionalAguardando(
   tipo: string,
-  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>,
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em' | 'itens'>>,
 ): boolean {
-  return links.some((link) => link.tipo === tipo && !`${link.confirmado_em ?? ''}`.trim());
+  return links.some((link) => linkIncluiServico(link, tipo) && !`${link.confirmado_em ?? ''}`.trim());
 }
 
 /** Quais adicionais o cliente já pagou e a data do pagamento, para a ficha. */
 export function resumoAdicionaisNaFicha(input: {
   cliente?: ClienteAzoupRow | null;
-  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em'>>;
+  links: Array<Pick<LinkPagamentoCliente, 'tipo' | 'confirmado_em' | 'itens'>>;
   creditos: Array<{ motivo: string; created_at?: string | null }>;
   formatarData: (iso: string) => string;
 }): { quais: string; implantacao: string; avulsa: string; consultoria: string } {
@@ -229,7 +283,7 @@ export async function listarLinksPagamentoCliente(clienteId: string): Promise<Li
   const { data, error } = await supabase
     .from('admin_cliente_links_pagamento')
     .select(
-      'id,cliente_id,tipo,quantidade,valor,consultoria_horas_mes,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em',
+      'id,cliente_id,tipo,quantidade,valor,consultoria_horas_mes,itens,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em',
     )
     .eq('cliente_id', clienteId)
     .order('criado_em', { ascending: false });
@@ -249,7 +303,7 @@ export async function listarLinksPagamentoConviteDoCliente(clienteId: string): P
   const ids = (convites ?? []).map((item) => `${(item as { id?: string }).id ?? ''}`.trim()).filter(Boolean);
   if (!ids.length) return [];
   const selecionar =
-    'id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em';
+    'id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,itens,asaas_payment_id,invoice_url,bank_slip_url,status,confirmado_em,criado_em';
   const { data, error } = await supabase
     .from('admin_links_pagamento')
     .select(selecionar)
@@ -275,14 +329,16 @@ export async function sincronizarAdicionaisCliente(params: { clienteId: string; 
 
 export async function criarLinkPagamentoCliente(params: {
   clienteId: string;
-  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  servicos: ServicoLinkPagamento[];
   quantidade?: number;
+  valorExtra?: number | null;
   adminEmail?: string | null;
 }) {
   return criarLinkPagamentoClienteViaFunction({
     cliente_id: params.clienteId,
-    tipo: params.tipo,
+    servicos: params.servicos,
     quantidade: params.quantidade,
+    valor_extra: params.valorExtra ?? null,
     updated_by_admin: params.adminEmail ?? null,
   });
 }

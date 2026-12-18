@@ -403,8 +403,9 @@ export async function criarCobrancaReuniaoAvulsaViaFunction(payload: {
 
 export async function criarLinkPagamentoExtraViaFunction(payload: {
   pre_cadastro_id: string;
-  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  servicos: Array<'implantacao' | 'avulsa' | 'consultoria' | 'extra'>;
   quantidade?: number;
+  valor_extra?: number | null;
   updated_by_admin?: string | null;
 }) {
   return invoke<{
@@ -413,7 +414,7 @@ export async function criarLinkPagamentoExtraViaFunction(payload: {
     invoice_url: string | null;
     bank_slip_url: string | null;
     status: string | null;
-    tipo: 'implantacao' | 'avulsa' | 'consultoria';
+    tipo: string;
     quantidade: number;
     valor: number;
     consultoria_horas_mes: number;
@@ -422,8 +423,9 @@ export async function criarLinkPagamentoExtraViaFunction(payload: {
 
 export async function criarLinkPagamentoClienteViaFunction(payload: {
   cliente_id: string;
-  tipo: 'implantacao' | 'avulsa' | 'consultoria';
+  servicos: Array<'implantacao' | 'avulsa' | 'consultoria' | 'extra'>;
   quantidade?: number;
+  valor_extra?: number | null;
   updated_by_admin?: string | null;
 }) {
   return invoke<{
@@ -432,7 +434,7 @@ export async function criarLinkPagamentoClienteViaFunction(payload: {
     invoice_url: string | null;
     bank_slip_url: string | null;
     status: string | null;
-    tipo: 'implantacao' | 'avulsa' | 'consultoria';
+    tipo: string;
     quantidade: number;
     valor: number;
     consultoria_horas_mes: number;

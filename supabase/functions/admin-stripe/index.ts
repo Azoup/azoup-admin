@@ -2457,14 +2457,21 @@ serve(async (req) => {
       descricao: string;
       externalReference: string;
       customerId?: string | null;
+      parcelar?: boolean;
+      nome?: string;
     }): Promise<{ id: string; invoiceUrl: string | null; bankSlipUrl: string | null; status: string | null }> {
-      const parcelas = params.tipo === 'implantacao' ? parcelasImplantacao(params.valor) : 1;
+      const parcelas = params.parcelar || params.tipo === 'implantacao' ? parcelasImplantacao(params.valor) : 1;
       const nome =
-        params.tipo === 'implantacao'
+        params.nome ||
+        (params.tipo === 'implantacao'
           ? 'Implantação Azoup'
           : params.tipo === 'consultoria'
             ? 'Consultoria Azoup'
-            : 'Reunião avulsa Azoup';
+            : params.tipo === 'extra'
+              ? 'Valor extra Azoup'
+              : params.tipo === 'combo'
+                ? 'Serviços Azoup'
+                : 'Reunião avulsa Azoup');
       // DETACHED + UNDEFINED: o cliente escolhe PIX, boleto ou cartão. O parcelamento vale só para o cartão.
       const corpo: Record<string, unknown> = {
         name: nome,
@@ -2521,6 +2528,92 @@ serve(async (req) => {
       const qtd = Number(row.reunioes_por_implantacao) > 0 ? Math.floor(Number(row.reunioes_por_implantacao)) : 5;
       const precoAvulsa = Number(row.preco_reuniao_avulsa) > 0 ? Number(row.preco_reuniao_avulsa) : 300;
       return { precoImplantacao, qtd, precoAvulsa };
+    }
+
+    function montarCobrancaServicos(payload: Record<string, unknown>, precos: { precoImplantacao: number; qtd: number; precoAvulsa: number }) {
+      const aceitos = ['implantacao', 'avulsa', 'consultoria', 'extra'] as const;
+      const pedidos = Array.isArray(payload.servicos) ? payload.servicos : payload.tipo ? [payload.tipo] : [];
+      const servicos = aceitos.filter((tipo) => pedidos.some((item) => `${item ?? ''}`.trim() === tipo));
+      if (!servicos.length) throw new Error('Selecione ao menos um serviço.');
+      const quantidade = Math.max(1, Math.floor(Number(payload.quantidade) || 1));
+      const PRECO_CONSULTORIA = 4320;
+      const HORAS_CONSULTORIA = 24;
+      const itens: Array<{ tipo: (typeof aceitos)[number]; quantidade: number; valor: number; horas: number }> = [];
+      for (const tipo of servicos) {
+        if (tipo === 'implantacao') {
+          itens.push({ tipo, quantidade: precos.qtd, valor: precos.precoImplantacao, horas: 0 });
+        } else if (tipo === 'avulsa') {
+          itens.push({
+            tipo,
+            quantidade,
+            valor: Math.round(quantidade * precos.precoAvulsa * 100) / 100,
+            horas: 0,
+          });
+        } else if (tipo === 'consultoria') {
+          itens.push({ tipo, quantidade: 1, valor: PRECO_CONSULTORIA, horas: HORAS_CONSULTORIA });
+        } else {
+          const valor = Math.round(Number(payload.valor_extra) * 100) / 100;
+          if (!Number.isFinite(valor) || valor <= 0) throw new Error('Informe o valor extra.');
+          itens.push({ tipo, quantidade: 1, valor, horas: 0 });
+        }
+      }
+      const valor = Math.round(itens.reduce((soma, item) => soma + item.valor, 0) * 100) / 100;
+      if (valor < 5) throw new Error('O valor do link precisa ser de pelo menos R$ 5,00.');
+      const tipo = itens.length === 1 ? itens[0].tipo : 'combo';
+      const parcelar = servicos.includes('implantacao') && !servicos.includes('avulsa') && !servicos.includes('consultoria');
+      const partes = itens.map((item) => {
+        if (item.tipo === 'implantacao') return `Implantação (${precos.qtd} reuniões)`;
+        if (item.tipo === 'avulsa') {
+          return `${item.quantidade} ${item.quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'}`;
+        }
+        if (item.tipo === 'consultoria') return `Consultoria ${HORAS_CONSULTORIA}h/mês`;
+        return `Valor extra R$ ${item.valor.toFixed(2).replace('.', ',')}`;
+      });
+      const nome =
+        tipo === 'implantacao'
+          ? 'Implantação Azoup'
+          : tipo === 'consultoria'
+            ? 'Consultoria Azoup'
+            : tipo === 'extra'
+              ? 'Valor extra Azoup'
+              : tipo === 'avulsa'
+                ? 'Reunião avulsa Azoup'
+                : 'Serviços Azoup';
+      return {
+        itens,
+        valor,
+        tipo,
+        parcelar,
+        nome,
+        descricao: `${partes.join(' + ')}. Pagamento único, separado da assinatura.`,
+        quantidade: itens.find((item) => item.tipo === 'avulsa')?.quantidade ?? 1,
+        horas: itens.find((item) => item.tipo === 'consultoria')?.horas ?? 0,
+      };
+    }
+
+    function itensDoLinkGravado(row: Record<string, unknown>) {
+      const gravados = Array.isArray(row.itens) ? row.itens : [];
+      const itens = gravados
+        .map((item) => {
+          const bruto = item as Record<string, unknown>;
+          const tipo = `${bruto.tipo ?? ''}`.trim();
+          if (!['implantacao', 'avulsa', 'consultoria', 'extra'].includes(tipo)) return null;
+          return {
+            tipo: tipo as 'implantacao' | 'avulsa' | 'consultoria' | 'extra',
+            quantidade: Math.max(1, Math.floor(Number(bruto.quantidade) || 1)),
+            horas: Math.max(0, Math.floor(Number(bruto.horas) || 0)),
+          };
+        })
+        .filter((item): item is { tipo: 'implantacao' | 'avulsa' | 'consultoria' | 'extra'; quantidade: number; horas: number } => item != null);
+      if (itens.length) return itens;
+      const tipo = `${row.tipo ?? ''}`.trim();
+      if (tipo === 'extra' || tipo === 'combo') return tipo === 'extra' ? [{ tipo: 'extra' as const, quantidade: 1, horas: 0 }] : [];
+      const servico = tipo === 'avulsa' || tipo === 'consultoria' ? tipo : 'implantacao';
+      return [{
+        tipo: servico as 'implantacao' | 'avulsa' | 'consultoria',
+        quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
+        horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
+      }];
     }
 
     async function garantirCustomerAsaas(clienteId: string): Promise<{ customerId: string; cliente: Record<string, unknown> }> {
@@ -2595,6 +2688,7 @@ serve(async (req) => {
       quantidade?: number;
       horas?: number;
       adminEmail?: string | null;
+      pularTravaPagamento?: boolean;
     }) {
       const precos = await obterPrecosReuniao();
       const { data: cur, error } = await supabaseAdmin
@@ -2605,7 +2699,7 @@ serve(async (req) => {
       if (error) throw error;
       if (!cur) throw new Error('Cliente não encontrado.');
       const row = cur as Record<string, unknown>;
-      if (await pagamentoJaLiberado(params.paymentId)) {
+      if (!params.pularTravaPagamento && (await pagamentoJaLiberado(params.paymentId))) {
         return { cliente: row, liberado: false };
       }
       const saldoAtual = Math.max(0, Math.floor(Number(row.reunioes_saldo) || 0));
@@ -2676,34 +2770,56 @@ serve(async (req) => {
       return { cliente: clienteAtual, liberado: true };
     }
 
+    async function motivosDoPagamento(paymentId: string): Promise<Set<string>> {
+      const { data, error } = await supabaseAdmin
+        .from('admin_cliente_reuniao_creditos')
+        .select('motivo')
+        .eq('asaas_payment_id', paymentId);
+      if (error) {
+        if (/admin_cliente_reuniao_creditos|schema cache|does not exist/i.test(error.message)) return new Set();
+        throw error;
+      }
+      return new Set((data ?? []).map((item) => `${(item as { motivo?: string }).motivo ?? ''}`));
+    }
+
     async function registrarPagamentoAdicional(params: {
       clienteId: string;
       tabela: 'admin_cliente_links_pagamento' | 'admin_links_pagamento';
       linkId: string;
-      tipo: 'implantacao' | 'avulsa' | 'consultoria';
+      row: Record<string, unknown>;
       payment: Record<string, unknown>;
       paymentIdFallback: string;
-      quantidade: number;
-      horas: number;
       adminEmail: string | null;
     }): Promise<{ liberado: boolean; cliente: Record<string, unknown> }> {
       const pagoId = `${params.payment.id ?? ''}`.trim() || params.paymentIdFallback;
+      const itens = itensDoLinkGravado(params.row).filter((item) => item.tipo !== 'extra');
+      const motivos = await motivosDoPagamento(pagoId);
       let cliente: Record<string, unknown> = {};
       let liberado = false;
-      try {
-        const lib = await liberarCreditoPagamento({
-          clienteId: params.clienteId,
-          tipo: params.tipo,
-          paymentId: pagoId,
-          quantidade: params.quantidade,
-          horas: params.horas,
-          adminEmail: params.adminEmail,
-        });
-        cliente = lib.cliente;
-        liberado = lib.liberado;
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : '';
-        if (!/já tem implantação contratada/i.test(msg)) throw e;
+      for (const item of itens) {
+        if (motivos.has(item.tipo)) {
+          liberado = true;
+          continue;
+        }
+        try {
+          const lib = await liberarCreditoPagamento({
+            clienteId: params.clienteId,
+            tipo: item.tipo,
+            paymentId: pagoId,
+            quantidade: item.quantidade,
+            horas: item.horas,
+            adminEmail: params.adminEmail,
+            pularTravaPagamento: motivos.size > 0 || itens.length > 1,
+          });
+          cliente = lib.cliente;
+          liberado = liberado || lib.liberado;
+          if (lib.liberado) motivos.add(item.tipo);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : '';
+          if (!/já tem implantação contratada/i.test(msg)) throw e;
+        }
+      }
+      if (!cliente.id) {
         const { data: atual } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', params.clienteId).maybeSingle();
         cliente = (atual as Record<string, unknown>) ?? {};
       }
@@ -2727,8 +2843,10 @@ serve(async (req) => {
       if (!aceito || !asaasPago(payment.status) || !ref.startsWith('painel_')) {
         return { ok: true, ignorado: true };
       }
-      const partes = /^painel_(implantacao|avulsa|consultoria)_([0-9a-f-]{36})/i.exec(ref);
-      const tipoRef = partes?.[1] === 'avulsa' || partes?.[1] === 'consultoria' ? partes[1] : partes?.[1] === 'implantacao' ? 'implantacao' : '';
+      const partes = /^painel_(implantacao|avulsa|consultoria|extra|combo)_([0-9a-f-]{36})/i.exec(ref);
+      const tipoRef = ['avulsa', 'consultoria', 'extra', 'combo', 'implantacao'].includes(`${partes?.[1] ?? ''}`.toLowerCase())
+        ? `${partes?.[1] ?? ''}`.toLowerCase()
+        : '';
       const idRef = `${partes?.[2] ?? ''}`.trim();
       const idsBusca = [`${payment.paymentLink ?? ''}`.trim(), `${payment.id ?? ''}`.trim()].filter(Boolean);
 
@@ -2774,20 +2892,16 @@ serve(async (req) => {
       }
       if (!clienteId) return { ok: true, aguardando_cliente: true };
 
-      const tipoRaw = `${row.tipo ?? tipoRef}`.trim();
-      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
       const lib = await registrarPagamentoAdicional({
         clienteId,
         tabela,
         linkId: `${row.id ?? ''}`.trim(),
-        tipo,
+        row,
         payment,
         paymentIdFallback: `${payment.id ?? row.asaas_payment_id ?? ''}`.trim(),
-        quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
-        horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
         adminEmail: 'asaas-webhook',
       });
-      return { ok: true, liberado: lib.liberado, tipo, cliente_id: clienteId };
+      return { ok: true, liberado: lib.liberado, tipo: `${row.tipo ?? tipoRef}`, cliente_id: clienteId };
     }
 
     async function dispararMensagemReuniao(clienteId: string) {
@@ -2972,9 +3086,7 @@ serve(async (req) => {
         });
       }
       const preId = `${body.payload?.pre_cadastro_id ?? ''}`.trim();
-      const tipoRaw = `${body.payload?.tipo ?? ''}`.trim();
-      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : tipoRaw === 'implantacao' ? 'implantacao' : '';
-      if (!preId || !tipo) throw new Error('Convite ou tipo de pagamento inválido.');
+      if (!preId) throw new Error('Convite inválido.');
       const { data: convite, error: conviteErro } = await supabaseAdmin
         .from('admin_pre_cadastros')
         .select('id,email,nome_dono,razao_social,nome_fantasia,cnpj,cpf')
@@ -2983,24 +3095,8 @@ serve(async (req) => {
       if (conviteErro) throw conviteErro;
       if (!convite) throw new Error('Convite não encontrado.');
       const precos = await obterPrecosReuniao();
-      const quantidade =
-        tipo === 'avulsa' ? Math.max(1, Math.floor(Number(body.payload?.quantidade) || 1)) : 1;
-      const PRECO_CONSULTORIA = 4320;
-      const HORAS_CONSULTORIA = 24;
-      let valor = 0;
-      let descricao = '';
-      let horas = 0;
-      if (tipo === 'implantacao') {
-        valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. PIX e boleto à vista. Cartão em até 3x sem juros.`;
-      } else if (tipo === 'avulsa') {
-        valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
-        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único no PIX, boleto ou cartão, separado da assinatura.`;
-      } else {
-        valor = PRECO_CONSULTORIA;
-        horas = HORAS_CONSULTORIA;
-        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único no PIX, boleto ou cartão, sem parcela e sem assinatura.`;
-      }
+      const cobrancaMontada = montarCobrancaServicos(body.payload ?? {}, precos);
+      const { tipo, valor, descricao, nome, parcelar, quantidade, horas, itens } = cobrancaMontada;
       const email = `${convite.email ?? ''}`.trim();
       if (!email) throw new Error('Convite sem e-mail — necessário para o link de pagamento.');
       const refCliente = `precadastro_${preId}`;
@@ -3036,6 +3132,8 @@ serve(async (req) => {
         tipo,
         valor,
         descricao,
+        nome,
+        parcelar,
         externalReference: `painel_${tipo}_${preId}_${Date.now()}`,
         customerId,
       });
@@ -3050,6 +3148,7 @@ serve(async (req) => {
           quantidade,
           valor,
           consultoria_horas_mes: horas,
+          itens: itens.length > 1 ? itens : null,
           asaas_payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
@@ -3083,35 +3182,20 @@ serve(async (req) => {
         });
       }
       const clienteId = `${body.payload?.cliente_id ?? ''}`.trim();
-      const tipoRaw = `${body.payload?.tipo ?? ''}`.trim();
-      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : tipoRaw === 'implantacao' ? 'implantacao' : '';
-      if (!clienteId || !tipo) throw new Error('Cliente ou tipo de pagamento inválido.');
+      if (!clienteId) throw new Error('Cliente inválido.');
       const precos = await obterPrecosReuniao();
-      const quantidade = tipo === 'avulsa' ? Math.max(1, Math.floor(Number(body.payload?.quantidade) || 1)) : 1;
-      const PRECO_CONSULTORIA = 4320;
-      const HORAS_CONSULTORIA = 24;
-      let valor = 0;
-      let descricao = '';
-      let horas = 0;
-      if (tipo === 'implantacao') {
-        valor = precos.precoImplantacao;
-        descricao = `Implantação Azoup (${precos.qtd} reuniões). Pagamento único, separado da assinatura. PIX e boleto à vista. Cartão em até 3x sem juros.`;
-      } else if (tipo === 'avulsa') {
-        valor = Math.round(quantidade * precos.precoAvulsa * 100) / 100;
-        descricao = `${quantidade} ${quantidade === 1 ? 'reunião avulsa' : 'reuniões avulsas'} Azoup. Pagamento único no PIX, boleto ou cartão, separado da assinatura.`;
-      } else {
-        valor = PRECO_CONSULTORIA;
-        horas = HORAS_CONSULTORIA;
-        descricao = `Consultoria Azoup — ${HORAS_CONSULTORIA} horas por mês. Pagamento único no PIX, boleto ou cartão, sem parcela e sem assinatura.`;
-      }
+      const cobrancaMontada = montarCobrancaServicos(body.payload ?? {}, precos);
+      const { tipo, valor, descricao, nome, parcelar, quantidade, horas, itens } = cobrancaMontada;
       const { customerId, cliente } = await garantirCustomerAsaas(clienteId);
-      if (tipo === 'implantacao' && cliente.implantacao_contratada === true) {
+      if (itens.some((item) => item.tipo === 'implantacao') && cliente.implantacao_contratada === true) {
         throw new Error('Este cliente já tem implantação contratada.');
       }
       const cobranca = await criarCobrancaAvulsaAsaas({
         tipo,
         valor,
         descricao,
+        nome,
+        parcelar,
         externalReference: `painel_${tipo}_${clienteId}_${Date.now()}`,
         customerId,
       });
@@ -3128,6 +3212,7 @@ serve(async (req) => {
           quantidade,
           valor,
           consultoria_horas_mes: horas,
+          itens: itens.length > 1 ? itens : null,
           asaas_payment_id: paymentId,
           invoice_url: invoiceUrl,
           bank_slip_url: bankSlipUrl,
@@ -3255,17 +3340,13 @@ serve(async (req) => {
         try {
           const payment = await localizarPagamentoAsaas(paymentId);
           if (!asaasPago(payment.status)) continue;
-          const tipoRaw = `${item.row.tipo ?? ''}`.trim();
-          const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
           await registrarPagamentoAdicional({
             clienteId,
             tabela: item.tabela,
             linkId: `${item.row.id ?? ''}`.trim(),
-            tipo,
+            row: item.row,
             payment,
             paymentIdFallback: paymentId,
-            quantidade: Math.max(1, Math.floor(Number(item.row.quantidade) || 1)),
-            horas: Math.max(0, Math.floor(Number(item.row.consultoria_horas_mes) || 0)),
             adminEmail,
           });
           atualizados += 1;
@@ -3294,8 +3375,6 @@ serve(async (req) => {
       const row = encontrado.row;
       const paymentId = `${row.asaas_payment_id ?? ''}`.trim();
       if (!paymentId) throw new Error('Link sem pagamento no Asaas.');
-      const tipoRaw = `${row.tipo ?? ''}`.trim();
-      const tipo = tipoRaw === 'avulsa' || tipoRaw === 'consultoria' ? tipoRaw : 'implantacao';
       if (`${row.confirmado_em ?? ''}`.trim()) {
         const { data: atual } = await supabaseAdmin.from('clientes_azoup').select('*').eq('id', clienteId).maybeSingle();
         return new Response(JSON.stringify({ cliente: atual, liberado: false, link: row }), {
@@ -3311,11 +3390,9 @@ serve(async (req) => {
         clienteId,
         tabela: encontrado.tabela,
         linkId,
-        tipo,
+        row,
         payment,
         paymentIdFallback: paymentId,
-        quantidade: Math.max(1, Math.floor(Number(row.quantidade) || 1)),
-        horas: Math.max(0, Math.floor(Number(row.consultoria_horas_mes) || 0)),
         adminEmail,
       });
       return new Response(JSON.stringify({ cliente: lib.cliente, liberado: lib.liberado }), {

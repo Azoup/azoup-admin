@@ -131,6 +131,7 @@ export type LinkPagamentoExtra = {
   quantidade: number;
   valor: number;
   consultoria_horas_mes?: number | null;
+  itens?: Array<{ tipo?: string | null; quantidade?: number | null; valor?: number | null; horas?: number | null }> | null;
   invoice_url?: string | null;
   bank_slip_url?: string | null;
   status?: string | null;
@@ -140,7 +141,7 @@ export type LinkPagamentoExtra = {
 export async function listarLinksPagamentoExtra(): Promise<LinkPagamentoExtra[]> {
   const { data, error } = await supabase
     .from('admin_links_pagamento')
-    .select('id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,invoice_url,bank_slip_url,status,criado_em')
+    .select('id,pre_cadastro_id,tipo,quantidade,valor,consultoria_horas_mes,itens,invoice_url,bank_slip_url,status,criado_em')
     .order('criado_em', { ascending: false })
     .limit(300);
   if (error) {
