@@ -4,10 +4,10 @@ export function digitsOnlyPhone(value: string): string {
 }
 
 /**
- * Monta URL wa.me a partir de telefone/celular BR.
- * Prioriza celular; aceita DDD + número com ou sem +55.
+ * Normaliza telefone/celular BR para o número do WhatsApp.
+ * Aceita DDD + número com ou sem +55.
  */
-export function phoneToWhatsAppUrl(phone: string | null | undefined): string | null {
+export function phoneToWhatsAppDigits(phone: string | null | undefined): string | null {
   if (!phone?.trim()) return null;
 
   let digits = digitsOnlyPhone(phone);
@@ -21,7 +21,16 @@ export function phoneToWhatsAppUrl(phone: string | null | undefined): string | n
 
   if (digits.length < 12 || digits.length > 15) return null;
 
-  return `https://wa.me/${digits}`;
+  return digits;
+}
+
+/**
+ * Monta URL wa.me a partir de telefone/celular BR.
+ * Prioriza celular; aceita DDD + número com ou sem +55.
+ */
+export function phoneToWhatsAppUrl(phone: string | null | undefined): string | null {
+  const digits = phoneToWhatsAppDigits(phone);
+  return digits ? `https://wa.me/${digits}` : null;
 }
 
 export function resolveClienteWhatsAppUrl(
@@ -29,4 +38,11 @@ export function resolveClienteWhatsAppUrl(
   telefone?: string | null,
 ): string | null {
   return phoneToWhatsAppUrl(celular) ?? phoneToWhatsAppUrl(telefone);
+}
+
+export function resolveClienteWhatsAppNumero(
+  celular?: string | null,
+  telefone?: string | null,
+): string | null {
+  return phoneToWhatsAppDigits(celular) ?? phoneToWhatsAppDigits(telefone);
 }

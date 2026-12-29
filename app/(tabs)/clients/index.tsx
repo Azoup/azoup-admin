@@ -40,7 +40,8 @@ import {
   rotuloProvedor,
 } from '@/src/utils/assinatura-asaas';
 import { rotuloSaldoReunioes } from '@/src/services/repos/implantacao-reunioes-repo';
-import { resolveClienteWhatsAppUrl } from '@/src/utils/whatsapp';
+import { copiarTexto } from '@/src/utils/copiar-texto';
+import { resolveClienteWhatsAppNumero, resolveClienteWhatsAppUrl } from '@/src/utils/whatsapp';
 import { clientePrecisaChamar } from '@/src/services/repos/congelamento-repo';
 
 const WHATSAPP_GREEN = '#25D366';
@@ -64,6 +65,8 @@ export default function ClientsListScreen() {
   const [filtro, setFiltro] = useState<ClientesFiltroState>(CLIENTES_FILTRO_INICIAL);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [clienteMensagem, setClienteMensagem] = useState<ClienteAzoupAdminView | null>(null);
+  const [whatsappCopiadoId, setWhatsappCopiadoId] = useState<string | null>(null);
+  const [whatsappCopiaErroId, setWhatsappCopiaErroId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ['clientes_azoup_admin'],
@@ -79,6 +82,18 @@ export default function ClientsListScreen() {
   const clientes = data ?? [];
   const clientesFiltrados = useMemo(() => filtrarClientes(clientes, filtro), [clientes, filtro]);
   const filtroAtivo = temFiltroAtivo(filtro);
+
+  async function copiarWhatsApp(cliente: ClienteAzoupAdminView) {
+    const numero = resolveClienteWhatsAppNumero(cliente.celular, cliente.telefone);
+    if (!numero) return;
+    const ok = await copiarTexto(numero);
+    setWhatsappCopiaErroId(ok ? null : cliente.id);
+    if (!ok) return;
+    setWhatsappCopiadoId(cliente.id);
+    setTimeout(() => {
+      setWhatsappCopiadoId((atual) => (atual === cliente.id ? null : atual));
+    }, 2000);
+  }
 
   async function alternarMensagemEnviada(cliente: ClienteAzoupAdminView) {
     if (togglingId) return;
@@ -151,6 +166,9 @@ export default function ClientsListScreen() {
         renderItem={({ item }) => {
           const nome = nomeClienteLista(item);
           const whatsappUrl = resolveClienteWhatsAppUrl(item.celular, item.telefone);
+          const whatsappNumero = resolveClienteWhatsAppNumero(item.celular, item.telefone);
+          const whatsappCopiado = whatsappCopiadoId === item.id;
+          const whatsappCopiaErro = whatsappCopiaErroId === item.id;
           const inicioSistema = item.created_at ?? item.assinatura?.data_inicio ?? item.assinatura?.criado_em ?? null;
           const mensagemOk = Boolean(item.mensagem_enviada_hoje);
           const alternando = togglingId === item.id;
@@ -214,6 +232,16 @@ export default function ClientsListScreen() {
                       <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                         {item.email ?? '—'} · {item.telefone ?? item.celular ?? '—'}
                       </Text>
+                      {whatsappCopiado ? (
+                        <Text style={{ color: theme.success, fontSize: 12, fontWeight: '700' }}>
+                          WhatsApp copiado: {whatsappNumero}
+                        </Text>
+                      ) : null}
+                      {whatsappCopiaErro ? (
+                        <Text style={{ color: theme.error, fontSize: 12, fontWeight: '700' }}>
+                          Não foi possível copiar. Número: {whatsappNumero}
+                        </Text>
+                      ) : null}
                       <Text style={{ color: theme.textMuted, fontSize: 13 }}>
                         Cliente desde: {formatDateBR(inicioSistema)}
                       </Text>
@@ -340,6 +368,33 @@ export default function ClientsListScreen() {
                       },
                     ]}>
                     <FontAwesome name="whatsapp" size={22} color={WHATSAPP_GREEN} />
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityLabel={
+                      whatsappNumero
+                        ? whatsappCopiado
+                          ? 'WhatsApp copiado'
+                          : 'Copiar WhatsApp do cliente'
+                        : 'Cliente sem telefone para copiar WhatsApp'
+                    }
+                    disabled={!whatsappNumero}
+                    onPress={() => {
+                      void copiarWhatsApp(item);
+                    }}
+                    style={({ pressed }) => [
+                      styles.actionBtn,
+                      {
+                        backgroundColor: whatsappCopiado ? `${WHATSAPP_GREEN}18` : theme.surfaceMuted,
+                        borderColor: whatsappCopiado ? WHATSAPP_GREEN : theme.border,
+                        opacity: !whatsappNumero ? 0.35 : pressed ? 0.85 : 1,
+                      },
+                    ]}>
+                    <FontAwesome
+                      name={whatsappCopiado ? 'check' : 'copy'}
+                      size={18}
+                      color={whatsappCopiado ? WHATSAPP_GREEN : theme.textMuted}
+                    />
                   </Pressable>
                 </View>
                 </View>
